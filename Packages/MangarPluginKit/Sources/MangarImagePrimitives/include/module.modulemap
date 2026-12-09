@@ -1,0 +1,4 @@
+module MangarImagePrimitives {
+    header "MangarImagePrimitives.h"
+    export *
+}

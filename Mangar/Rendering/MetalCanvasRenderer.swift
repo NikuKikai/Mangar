@@ -2,6 +2,8 @@ import Foundation
 import Metal
 import MetalKit
 import UIKit
+@_spi(Host) import MangarPluginSDK
+import MangarImagePrimitives
 
 private struct QuadUniforms {
     var origin: SIMD2<Float>
@@ -64,6 +66,7 @@ private final class SelectionDisplayLinkTarget: NSObject {
 
 @MainActor
 final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
+    private static var cachedLibrary: MTLLibrary?
     private var tileIndex: CanvasTileIndex?
     private var archive = CanvasTileArchive()
     private var residencyClock: UInt64 = 0
@@ -71,7 +74,16 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private let residentBudget = 128 * 1024 * 1024
     private var storageFailure: Error?
     var onStorageError: ((Error) -> Void)?
-    func checkStorageIntegrity() throws { if let storageFailure { throw storageFailure } }
+    private var submissions: [MTLCommandBuffer] = []
+    func checkStorageIntegrity() throws {
+        if let storageFailure { throw storageFailure }
+        if let error = brushEngine.gpuFailure ?? tileContents.gpuFailure ?? submissions.compactMap(\.error).first { throw error }
+    }
+    private func submit(_ command: MTLCommandBuffer) {
+        submissions.removeAll { $0.status == .completed }
+        submissions.append(command)
+        command.commit()
+    }
     private func reportStorageError(_ error: Error) { storageFailure = error; onStorageError?(error) }
     var supportsParallax = false
     private var activeLayerOffsets:[UUID:CGPoint]=[:]
@@ -128,6 +140,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private let emptyMask: MTLTexture
     private let fullMask: MTLTexture
     private var tiles: [TileKey: MTLTexture] = [:]
+    private var gpuVersions: [TileKey:GPUHistoryTile] = [:]
     private var previewTiles: [TileKey: MTLTexture] = [:]
     private var previewStrokeID: UUID?
     private(set) var previewTipRadius: CGFloat?
@@ -219,7 +232,9 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         }
         shaderSource += "\n" + (try String(contentsOf: pigmentURL, encoding: .utf8))
         shaderSource += "\n" + (try String(contentsOf: brushURL, encoding: .utf8))
-        let library = try device.makeLibrary(source: shaderSource, options: nil)
+        let library: MTLLibrary
+        if let cached = Self.cachedLibrary, cached.device.registryID == device.registryID { library = cached }
+        else { library = try device.makeLibrary(source: shaderSource, options: nil); Self.cachedLibrary = library }
         guard let clearLayer = library.makeFunction(name: "clearLayer"),
               let maskFill = library.makeFunction(name: "fillLassoLayerMask"),
               let maskView = library.makeFunction(name: "maskValueFragment"),
@@ -442,7 +457,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         loadStrokeTiles(stroke)
         let result = brushEngine.finish(stroke, base: tiles, selection: layerSelection(offset:stroke.canvasOffset), width: page.width, height: page.height, boundary: page.boundary, canvasOffset:stroke.canvasOffset)
         brushChanges.record(result, tiles: tiles, dirty: dirtyBounds)
-        for (key, texture) in result.tiles { tiles[key] = texture; archive.remove(key) }
+        for (key, texture) in result.tiles { tiles[key] = texture; archive.remove(key); gpuVersions.removeValue(forKey:key) }
         tileIndex = nil
         tileContents.record(result.tiles, width: page.width, height: page.height, boundary: layerStorageBoundary)
         for (key, bounds) in result.dirtyBounds {
@@ -467,6 +482,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         maskThumbnailCache.removeValue(forKey: layerID)
         thumbnailCache.removeValue(forKey: layerID)
         emptyThumbnailLayers.remove(layerID)
+        gpuVersions = gpuVersions.filter { $0.key.layerID != layerID }
         tiles = tiles.filter { $0.key.layerID != layerID }
         previewTiles = previewTiles.filter { $0.key.layerID != layerID }
         dirtyBounds = dirtyBounds.filter { $0.key.layerID != layerID }
@@ -483,6 +499,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         thumbnailCache.removeValue(forKey: layerID)
         emptyThumbnailLayers.remove(layerID)
         maskThumbnailCache.removeValue(forKey: layerID)
+        gpuVersions = gpuVersions.filter { $0.key.layerID != layerID || $0.key.target != target }
         tiles = tiles.filter { $0.key.layerID != layerID || $0.key.target != target }
         previewTiles = previewTiles.filter { $0.key.layerID != layerID || $0.key.target != target }
         dirtyBounds = dirtyBounds.filter { $0.key.layerID != layerID || $0.key.target != target }
@@ -493,16 +510,17 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         prepareForReadback()
         var result: [TileKey: Data] = [:]
         for key in archive.files.keys { do { result[key] = try archive.read(key) } catch { reportStorageError(error) } }
-        for (key, texture) in tiles {
-            result[key] = bytes(of: texture)
+        for (key,version) in gpuVersions where tiles[key] == nil {
+            do { result[key]=try version.pixels() } catch { reportStorageError(error) }
         }
+        for (key, texture) in tiles { result[key] = bytes(of: texture) }
         return result
     }
 
     var tileKeys: Set<TileKey> { logicalIndex.keys }
     private var logicalIndex: CanvasTileIndex {
         if let tileIndex { return tileIndex }
-        let index = CanvasTileIndex(Set(tiles.keys).union(archive.files.keys))
+        let index = CanvasTileIndex(Set(tiles.keys).union(archive.files.keys).union(gpuVersions.keys))
         tileIndex = index; return index
     }
     var dirtyTileKeys: Set<TileKey> { Set(dirtyBounds.keys) }
@@ -512,12 +530,14 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         var result: [TileKey: Data] = [:]
         for key in keys {
             if let texture = tiles[key] { result[key] = bytes(of: texture) }
+            else if let version=gpuVersions[key] { do { result[key]=try version.pixels() } catch { reportStorageError(error) } }
             else { do { result[key] = try archive.read(key) } catch { reportStorageError(error) } }
         }
         return result
     }
 
     func prepareForReadback() {
+        for command in submissions { command.waitUntilCompleted() }
         brushEngine.synchronize()
         brushChanges.resolve(tiles: &tiles, dirty: &dirtyBounds)
         tileContents.synchronize()
@@ -527,7 +547,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private func resolveTileContentBounds() {
         let previousKeys = Set(tiles.keys)
         let layers = tileContents.resolve(tiles: &tiles, bounds: &tileContentBounds, dirty: &dirtyBounds)
-        for key in previousKeys.subtracting(tiles.keys) { archive.remove(key) }
+        for key in previousKeys.subtracting(tiles.keys) { archive.remove(key); gpuVersions.removeValue(forKey:key) }
         if !layers.isEmpty { tileLOD.invalidate(); tileIndex = nil }
         for id in layers {
             thumbnailCache.removeValue(forKey: id)
@@ -557,7 +577,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         thumbnailCache.removeAll()
         maskThumbnailCache.removeAll()
         emptyThumbnailLayers.removeAll()
-        tiles.removeAll()
+        tiles.removeAll(); gpuVersions.removeAll()
         previewTiles.removeAll()
         dirtyBounds.removeAll()
         selection = nil
@@ -592,24 +612,302 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         prepareForReadback()
         try checkStorageIntegrity()
         let result = try archive.clone()
+        for (key,version) in gpuVersions where tiles[key] == nil {
+            if let reference=version.archiveReference { result.install(reference,for:key) }
+            else { try result.put(version.pixels(),for:key) }
+        }
         for (key,texture) in tiles { try result.put(bytes(of:texture),for:key) }
         result.bounds = tileContentBounds
         return result
     }
 
+    /// Preparation can throw; publishing this owned immutable archive cannot.
+    func prepareRasterTransaction(_ transaction: RasterTransactionCommand) throws -> CanvasTileArchive {
+        let result = try checkpointArchive()
+        let retained = Set(transaction.layers.map(\.id))
+        let masks = Set(transaction.layers.filter(\.hasMask).map(\.id))
+        for key in result.files.keys where !retained.contains(key.layerID) || (key.target == .mask && !masks.contains(key.layerID)) {
+            result.remove(key)
+        }
+        var seen = Set<TileKey>()
+        for patch in transaction.patches {
+            guard seen.insert(patch.key).inserted,
+                  (-4_194_304...4_194_304).contains(patch.key.x), (-4_194_304...4_194_304).contains(patch.key.y) else {
+                throw EditorMutationError.invalidOperation
+            }
+            let bytes = try result.putEncoded(patch.encodedPixels,for:patch.key)
+            let size = CanvasConstants.tileSize
+            var measured = [Int32](repeating:0,count:4)
+            if patch.key.target == .content {
+                let occupied = bytes.withUnsafeBytes { raw in
+                    mangar_rgba_bounds(raw.bindMemory(to:UInt8.self).baseAddress!,size,size,size*4,&measured)
+                }
+                if occupied != 0 {
+                    result.bounds[patch.key] = CGRect(x:patch.key.x*size+Int(measured[0]),y:patch.key.y*size+Int(measured[1]),
+                        width:Int(measured[2]-measured[0]),height:Int(measured[3]-measured[1]))
+                } else { result.remove(patch.key) }
+            } else {
+                // Mask imports are not exposed by the current SDK.
+                result.bounds[patch.key] = CGRect(x:patch.key.x*size,y:patch.key.y*size,width:size,height:size)
+            }
+        }
+        return result
+    }
+
+    func installPreparedArchive(_ prepared: CanvasTileArchive, selection savedSelection: SelectionSnapshot?) {
+        restore([:])
+        archive = prepared
+        tileContentBounds = prepared.bounds
+        restoreSelection(savedSelection)
+        markAllTilesDirty()
+    }
+
+    func gpuVersion(for key: TileKey) -> GPUHistoryTile? {
+        if let version=gpuVersions[key] { return version }
+        let bounds=tileContentBounds[key] ?? CGRect(x:key.x*256,y:key.y*256,width:256,height:256)
+        let version: GPUHistoryTile
+        if let texture=tiles[key] { version=GPUHistoryTile.captured(texture:texture,target:key.target,bounds:bounds) }
+        else if let reference=archive.reference(for:key) { version=GPUHistoryTile(archived:reference,target:key.target,bounds:bounds) }
+        else { return nil }
+        gpuVersions[key]=version
+        return version
+    }
+
+    /// Metadata-only COW checkpoint. GPU completion/measurement are synchronized,
+    /// but no image pixels are read, compressed or written to disk here.
+    func gpuCheckpoint() throws -> DocumentCheckpoint {
+        prepareForReadback()
+        try checkStorageIntegrity()
+        for key in tiles.keys { _ = gpuVersion(for:key) }
+        let backing=try archive.clone()
+        backing.bounds=tileContentBounds
+        return DocumentCheckpoint(page:page,archive:backing,selection:selection,gpuTiles:gpuVersions)
+    }
+
+    func installGPUCheckpoint(_ checkpoint: DocumentCheckpoint) throws {
+        page=checkpoint.page
+        if let backing=checkpoint.archive { try restore(backing) } else { restore(checkpoint.tiles) }
+        gpuVersions=checkpoint.gpuTiles
+        for (key,version) in gpuVersions {
+            if let texture=version.resident { tiles[key]=texture }
+            tileContentBounds[key]=version.bounds
+        }
+        restoreSelection(checkpoint.selection)
+        tileIndex=nil; tileLOD.invalidate()
+        view?.setNeedsDisplay()
+    }
+
+    func validateGPUTransaction(_ transaction: GPUTransactionCommand, forward: Bool) throws {
+        var seen=Set<TileKey>()
+        for patch in transaction.patches {
+            guard seen.insert(patch.key).inserted else { throw EditorMutationError.invalidOperation }
+            let version=forward ? patch.after:patch.before
+            if let version {
+                guard version.target == patch.key.target, version.bounds.isFiniteForPlugin,
+                      CGRect(x:patch.key.x*256,y:patch.key.y*256,width:256,height:256).contains(version.bounds) else {
+                    throw EditorMutationError.invalidOperation
+                }
+                try version.checkReadable()
+                if let texture=version.resident {
+                    guard texture.device.registryID == device.registryID, texture.width == 256, texture.height == 256,
+                          texture.pixelFormat == (patch.key.target == .mask ? .r8Unorm:.rgba8Unorm) else { throw EditorMutationError.invalidOperation }
+                }
+            }
+        }
+    }
+
+    /// Every potentially failing check happens before this publication step.
+    func installGPUTransaction(_ transaction: GPUTransactionCommand, forward: Bool) {
+        brushChanges.invalidate(); tileContents.invalidate()
+        tileIndex=nil; tileLOD.invalidate()
+        for patch in transaction.patches {
+            let key=patch.key, version=forward ? patch.after:patch.before
+            tiles.removeValue(forKey:key); archive.remove(key)
+            if let version {
+                gpuVersions[key]=version
+                if let texture=version.resident { tiles[key]=texture }
+                tileContentBounds[key]=version.bounds
+            } else { gpuVersions.removeValue(forKey:key); tileContentBounds.removeValue(forKey:key) }
+            dirtyBounds[key]=CGRect(x:key.x*256,y:key.y*256,width:256,height:256)
+            thumbnailCache.removeValue(forKey:key.layerID); maskThumbnailCache.removeValue(forKey:key.layerID)
+            emptyThumbnailLayers.remove(key.layerID)
+        }
+        onContentChanged?(); view?.setNeedsDisplay()
+    }
+
+    func makePluginGPUContext(provider: @escaping PluginGPUContext.ImageProvider) throws -> PluginGPUContext {
+        try PluginGPUContext(device:device,commandQueue:queue,provider:provider)
+    }
+
+    /// Raw source tiles are pinned by immutable image handles; editing uses COW.
+    func pluginGPULayer(id: UUID, target: LayerEditTarget, region requested: PluginRegion?,
+                        context: PluginGPUContext) async throws -> PluginGPUImage {
+        try await context.submit(label:"Freeze layer pixels and bounds") { _ in }
+        guard let layer=page.layers.first(where: { $0.id == id }), target == .mask ? layer.hasMask:layer.kind == .paint else {
+            throw EditorMutationError.invalidOperation
+        }
+        resolveTileContentBounds()
+        let keys=Set(tileKeys.filter { $0.layerID == id && $0.target == target })
+        // Filter explicitly rather than gathering into a contiguous image.
+        let selected=Set(keys.filter { key in
+            guard let requested else { return true }
+            return CGRect(x:requested.x,y:requested.y,width:requested.width,height:requested.height).intersects(CGRect(x:key.x*256,y:key.y*256,width:256,height:256))
+        })
+        guard selected.count <= context.limits.maximumBytes/(256*256*target.bytesPerPixel) else { throw EditorMutationError.budgetExceeded }
+        let hydrated=selected.filter { tiles[$0] == nil && gpuVersions[$0]?.resident == nil }.count
+        ensureResident(selected)
+        context.recordStorageUpload(bytes:hydrated*256*256*target.bytesPerPixel)
+        try await context.submit(label:"Finish lazy tile hydration") { _ in }
+        resolveTileContentBounds()
+        try checkStorageIntegrity()
+        var textures: [PluginTileCoordinate:MTLTexture] = [:], bounds: [PluginTileCoordinate:PluginRegion] = [:]
+        var extent=CGRect.null
+        for key in selected {
+            guard let texture=tiles[key] else { continue } // Empty tiles may have retired during measurement.
+            let coordinate=try PluginTileCoordinate(x:key.x,y:key.y)
+            textures[coordinate]=texture
+            let area=tileContentBounds[key] ?? CGRect(x:key.x*256,y:key.y*256,width:256,height:256)
+            extent=extent.union(area)
+            bounds[coordinate]=try PluginRegion(x:Int(area.minX),y:Int(area.minY),width:Int(area.width),height:Int(area.height))
+        }
+        let region: PluginRegion
+        if let requested { region=requested }
+        else {
+            guard !extent.isNull, !extent.isEmpty else { throw EditorMutationError.emptyInput }
+            region=try PluginRegion(x:Int(extent.minX),y:Int(extent.minY),width:Int(extent.width),height:Int(extent.height))
+        }
+        return try context.adoptSnapshot(region:region,format:target == .mask ? .coverage8:.rgba8PremultipliedSRGB,
+            defaultValue:target == .mask ? 1:0,tiles:textures,bounds:bounds)
+    }
+
+    func pluginGPUSelection(_ frozen: SelectionSnapshot?, offset: CGPoint, region: PluginRegion,
+                            context: PluginGPUContext) throws -> PluginGPUImage {
+        let coordinates=try region.tileCoordinates(maximumCount:context.limits.maximumBytes/(256*256))
+        let keys=Set(coordinates.map { SelectionTileKey(x:$0.x,y:$0.y) })
+        let selected=selectionProjection.project(frozen,offset:offset,only:keys)
+        var textures: [PluginTileCoordinate:MTLTexture] = [:]
+        if let selected {
+            for (key,texture) in selected.tiles where keys.contains(key) { textures[try PluginTileCoordinate(x:key.x,y:key.y)]=texture }
+        }
+        return try context.adoptSnapshot(region:region,format:.coverage8,defaultValue:Float(selected?.defaultCoverage ?? 255)/255,tiles:textures)
+    }
+
+    var pluginLayerOffsets: [UUID:CGPoint] { viewportLayerOffsets }
+    var pluginParallaxUnitOffset: PluginPoint {
+        guard supportsParallax, page.pageSurface.kind == .normal, let view else { return PluginPoint() }
+        let center=canvasPoint(from:CGPoint(x:view.bounds.midX,y:view.bounds.midY)), anchor=LayerParallax.origin(page:page)
+        return PluginPoint(x:-(center.x-anchor.x)/100,y:-(center.y-anchor.y)/100)
+    }
+
+
+    func pluginGPUComposite(region: PluginRegion, context: PluginGPUContext) async throws -> PluginGPUImage {
+        guard region.width <= 8192, region.height <= 8192, region.width <= context.limits.maximumRegionPixels/region.height else { throw EditorMutationError.budgetExceeded }
+        let reservation=try context.reserveExternalAllocation(bytes:region.width*region.height*4)
+        defer { withExtendedLifetime(reservation) { } }
+        let descriptor=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm,width:region.width,height:region.height,mipmapped:false)
+        descriptor.storageMode = .private; descriptor.usage = [.renderTarget,.shaderRead]
+        guard let texture=device.makeTexture(descriptor:descriptor), let command=queue.makeCommandBuffer() else { throw RendererError.unavailable }
+        let pass=MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture=texture; pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0)
+        render(pass:pass,commandBuffer:command,viewport:CGSize(width:region.width,height:region.height),zoom:1,rotation:0,
+            includeChecker:false,pan:.zero,origin:SIMD2(Double(region.x),Double(region.y)))
+        submit(command)
+        // Context uses this same queue, so import is ordered after composition.
+        return try await context.importTexture(texture,region:region)
+    }
+
+    /// Exact layer pixels, without opacity/effects; the plugin receives sRGB
+    /// encoded RGBA8 matching the document's stored component convention.
+    func pluginInput(source: PluginSource) throws -> (PluginInput, [UInt8]?) {
+        try EditorMutationService.validateTarget(source.layerID, target: .content, page: page)
+        prepareForReadback()
+        try checkStorageIntegrity()
+        let keys = tileKeys.filter { $0.layerID == source.layerID && $0.target == .content }
+        guard keys.count <= 512 else { throw EditorMutationError.budgetExceeded }
+        // Read only the target layer. No page checkpoint, compression or temp files.
+        var captured: [TileKey:Data] = [:]
+        captured.reserveCapacity(keys.count)
+        var bounds = CGRect.null
+        for key in keys {
+            let data: Data
+            if let texture = tiles[key] { data = bytes(of:texture) }
+            else if let stored = try archive.read(key) { data = stored }
+            else { throw EditorMutationError.invalidOperation }
+            captured[key] = data
+            if let known = tileContentBounds[key] { bounds = bounds.union(known); continue }
+            var measured = [Int32](repeating:0,count:4)
+            let occupied = data.withUnsafeBytes { raw in
+                mangar_rgba_bounds(raw.bindMemory(to:UInt8.self).baseAddress!,256,256,256*4,&measured)
+            }
+            if occupied != 0 {
+                bounds = bounds.union(CGRect(x:key.x*256+Int(measured[0]),y:key.y*256+Int(measured[1]),
+                                              width:Int(measured[2]-measured[0]),height:Int(measured[3]-measured[1])))
+            }
+        }
+        bounds = bounds.integral
+        guard !bounds.isNull, !bounds.isEmpty else { throw EditorMutationError.emptyInput }
+        let width = Int(bounds.width), height = Int(bounds.height)
+        guard width <= PluginImage.maximumByteCount / 4, height <= PluginImage.maximumByteCount / (width * 4) else {
+            throw EditorMutationError.budgetExceeded
+        }
+        let tileColumns = ceil(bounds.maxX/256)-floor(bounds.minX/256)
+        let tileRows = ceil(bounds.maxY/256)-floor(bounds.minY/256)
+        guard tileColumns * tileRows <= 512 else { throw EditorMutationError.budgetExceeded }
+        var pixels = [UInt8](repeating:0,count:width*height*4)
+        let x0 = Int(bounds.minX), y0 = Int(bounds.minY)
+        for key in keys {
+            let intersection = bounds.intersection(CGRect(x:key.x*256,y:key.y*256,width:256,height:256))
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            guard let bytes = captured[key] else { throw EditorMutationError.invalidOperation }
+            pixels.withUnsafeMutableBytes { destination in bytes.withUnsafeBytes { input in
+                for y in Int(intersection.minY)..<Int(intersection.maxY) {
+                    let x=Int(intersection.minX), count=Int(intersection.width)*4
+                    destination.baseAddress!.advanced(by:((y-y0)*width+x-x0)*4)
+                        .copyMemory(from:input.baseAddress!.advanced(by:((y-key.y*256)*256+x-key.x*256)*4),byteCount:count)
+                }
+            } }
+        }
+        var coverage: [UInt8]?
+        if let selected = layerSelection(offset: layerOffset(source.layerID)) {
+            var values = [UInt8](repeating:selected.defaultCoverage,count:width*height)
+            for (key,texture) in selected.tiles {
+                let intersection = bounds.intersection(CGRect(x:key.x*256,y:key.y*256,width:256,height:256))
+                guard !intersection.isNull, !intersection.isEmpty else { continue }
+                let mask = bytes(of:texture)
+                values.withUnsafeMutableBytes { target in mask.withUnsafeBytes { source in
+                    for y in Int(intersection.minY)..<Int(intersection.maxY) {
+                        let x = Int(intersection.minX), count = Int(intersection.width)
+                        target.baseAddress!.advanced(by:(y-y0)*width+x-x0)
+                            .copyMemory(from:source.baseAddress!.advanced(by:(y-key.y*256)*256+x-key.x*256),byteCount:count)
+                    }
+                } }
+            }
+            coverage = values
+        }
+        return (PluginInput(source:source,image:try PluginImage(width:width,height:height,rgba:pixels),originX:x0,originY:y0),coverage)
+    }
+
     private func ensureResident(_ keys: Set<TileKey>) {
         residencyClock &+= 1
+        var unmeasured: [TileKey:MTLTexture] = [:]
         for key in keys {
             lastUsed[key] = residencyClock
             guard tiles[key] == nil else { continue }
             do {
+                if let version=gpuVersions[key] {
+                    tiles[key]=try version.texture(device:device)
+                    tileContentBounds[key]=version.bounds
+                    continue
+                }
                 guard let data = try archive.read(key) else { continue }
                 let texture = newTile(target:key.target)
                 data.withUnsafeBytes { texture.replace(region:MTLRegionMake2D(0,0,256,256),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:256*key.target.bytesPerPixel) }
                 tiles[key] = texture
-                tileContents.record([key:texture],width:page.width,height:page.height,boundary:layerStorageBoundary)
+                if tileContentBounds[key] == nil { unmeasured[key]=texture }
             } catch { reportStorageError(error) }
         }
+        tileContents.record(unmeasured,width:page.width,height:page.height,boundary:layerStorageBoundary)
     }
 
     private func loadStrokeTiles(_ stroke: StrokeCommand) {
@@ -631,8 +929,10 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         for key in candidates where total > residentBudget {
             guard let texture = tiles[key], !CGRect(x:key.x*256,y:key.y*256,width:256,height:256).offsetBy(dx:offsets[key.layerID]?.x ?? 0,dy:offsets[key.layerID]?.y ?? 0).intersects(protectedBounds) else { continue }
             do {
-                try archive.put(bytes(of:texture),for:key)
-                archive.bounds[key] = tileContentBounds[key]
+                if gpuVersions[key] == nil {
+                    try archive.put(bytes(of:texture),for:key)
+                    archive.bounds[key] = tileContentBounds[key]
+                }
                 tiles.removeValue(forKey:key); total -= key.rawSize
             } catch { reportStorageError(error); break }
         }
@@ -641,6 +941,10 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private static var bytesPerTile: Int { CanvasConstants.tileSize * CanvasConstants.tileSize * 4 }
 
     private func bytes(of texture: MTLTexture) -> Data {
+        if texture.storageMode != .shared {
+            do { return try GPUHistoryTile.pixels(of:texture) }
+            catch { reportStorageError(error); return Data() }
+        }
         let channels = texture.pixelFormat == .r8Unorm ? 1 : 4
         var data = Data(count: CanvasConstants.tileSize * CanvasConstants.tileSize * channels)
         data.withUnsafeMutableBytes { raw in
@@ -689,7 +993,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
         encoder.endEncoding()
-        command.commit()
+        submit(command)
         command.waitUntilCompleted()
         guard command.status == .completed else { return nil }
         var pixels = Data(count: size * size * 4)
@@ -946,7 +1250,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                 }
             }
         }
-        commandBuffer.commit()
+        submit(commandBuffer)
         commandBuffer.waitUntilCompleted()
         guard commandBuffer.status == .completed else { return }
         for (key, buffer, deviationBuffer, notFullBuffer) in reductions {
@@ -1040,13 +1344,14 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             encoder.endEncoding()
             pending.append((key, output, bounds))
         }
-        command.commit()
+        submit(command)
         command.waitUntilCompleted()
         guard command.status == .completed else { return }
         for (key, output, buffer) in pending {
             let bounds = buffer.contents().bindMemory(to: UInt32.self, capacity: 4)
             guard bounds[0] < bounds[2], bounds[1] < bounds[3] else { continue }
             tiles[key] = output
+            archive.remove(key); gpuVersions.removeValue(forKey:key)
             tileIndex = nil
             let changed = CGRect(x: key.x * size + Int(bounds[0]), y: key.y * size + Int(bounds[1]),
                 width: Int(bounds[2] - bounds[0]), height: Int(bounds[3] - bounds[1]))
@@ -1105,13 +1410,14 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             encoder.endEncoding()
             pending.append((key, output, bounds))
         }
-        command.commit()
+        submit(command)
         command.waitUntilCompleted()
         guard command.status == .completed else { return }
         for (key, output, buffer) in pending {
             let values = buffer.contents().bindMemory(to: UInt32.self, capacity: 4)
             guard values[0] < values[2], values[1] < values[3] else { continue }
             tiles[key] = output
+            archive.remove(key); gpuVersions.removeValue(forKey:key)
             tileIndex = nil
             let changed = CGRect(x: key.x * size + Int(values[0]), y: key.y * size + Int(values[1]),
                                  width: Int(values[2] - values[0]), height: Int(values[3] - values[1]))
@@ -1150,7 +1456,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                pan: SIMD2<Float>(Float((pan.x + mapped.x) * view.contentScaleFactor),
                                  Float((pan.y + mapped.y) * view.contentScaleFactor)), origin: origin)
         commandBuffer.present(drawable)
-        commandBuffer.commit()
+        submit(commandBuffer)
     }
 
     private func render(pass: MTLRenderPassDescriptor, commandBuffer: MTLCommandBuffer,
@@ -1540,7 +1846,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
               let texture = renderLayerMask(layerID: layerID, depth: -1, command: command,
                 viewport: CGSize(width: width, height: height), zoom: Float(scale), rotation: 0,
                 pan: .zero, includePreview: false, shared: true) else { return nil }
-        command.commit(); command.waitUntilCompleted()
+        submit(command); command.waitUntilCompleted()
         guard command.status == .completed else { return nil }
         var data = Data(count: width * height)
         data.withUnsafeMutableBytes {
@@ -1739,7 +2045,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                viewport: CGSize(width: 1, height: 1), zoom: 1, rotation: 0,
                includeChecker: false,
                pan: .zero, origin: SIMD2(floor(point.x), floor(point.y)), applyParallax:true)
-        commandBuffer.commit()
+        submit(commandBuffer)
         commandBuffer.waitUntilCompleted()
         var pixel = [UInt8](repeating: 0, count: 4)
         pixel.withUnsafeMutableBytes { raw in
@@ -1789,7 +2095,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                viewport: CGSize(width: width, height: height),
                zoom: 1, rotation: 0, includeChecker: false,
                pan: .zero, origin: SIMD2(bounds.minX, bounds.minY))
-        commandBuffer.commit()
+        submit(commandBuffer)
         commandBuffer.waitUntilCompleted()
         let rowBytes = width * 4
         var pixels = Data(count: rowBytes * height)
@@ -1839,7 +2145,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         let blit = command.makeBlitCommandEncoder()
         blit?.generateMipmaps(for: texture)
         blit?.endEncoding()
-        command.commit()
+        submit(command)
         command.waitUntilCompleted()
         guard command.status == .completed else { throw RendererError.exportFailed }
         // Region previews reuse a compositor while panning. Release old regions
@@ -1868,7 +2174,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         render(pass: pass, commandBuffer: commandBuffer,
                viewport: CGSize(width: width, height: height), zoom: Float(scale),
                rotation: 0, includeChecker: false, pan: .zero, origin: SIMD2(bounds.minX, bounds.minY))
-        commandBuffer.commit()
+        submit(commandBuffer)
         commandBuffer.waitUntilCompleted()
         let rowBytes = width * 4
         var pixels = Data(count: rowBytes * height)
@@ -1886,5 +2192,11 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                                   shouldInterpolate: true, intent: .defaultIntent),
               let png = UIImage(cgImage: image).pngData() else { throw RendererError.exportFailed }
         return png
+    }
+}
+
+private extension CGRect {
+    var isFiniteForPlugin: Bool {
+        !isNull && !isInfinite && !isEmpty && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
     }
 }

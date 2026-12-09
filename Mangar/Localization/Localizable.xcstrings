@@ -67,7 +67,8 @@
             "value" : "%@  ·  %lld × %lld mm"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "%@ · %@动态" : {
       "extractionState" : "manual",
@@ -7809,7 +7810,8 @@
             "value" : "3Dプレビューを閉じる"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "上一对开" : {
       "localizations" : {
@@ -7831,7 +7833,8 @@
             "value" : "前の見開き"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "下一对开" : {
       "localizations" : {
@@ -7853,7 +7856,8 @@
             "value" : "次の見開き"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "重置三维视角" : {
       "localizations" : {
@@ -7875,7 +7879,8 @@
             "value" : "3D視点をリセット"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "重试" : {
       "localizations" : {
@@ -7897,7 +7902,8 @@
             "value" : "再試行"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "正在生成页面贴图…" : {
       "localizations" : {
@@ -7919,7 +7925,8 @@
             "value" : "ページテクスチャを生成中…"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "跳转到对开" : {
       "localizations" : {
@@ -7941,7 +7948,8 @@
             "value" : "見開きへ移動"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "3D预览" : {
       "localizations" : {
@@ -7963,7 +7971,8 @@
             "value" : "3Dプレビュー"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "书缝弯曲" : {
       "localizations" : {
@@ -7985,7 +7994,8 @@
             "value" : "ノドの湾曲"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.normal" : {
       "localizations" : {
@@ -8007,7 +8017,8 @@
             "value" : "通常"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.sphere" : {
       "localizations" : {
@@ -8029,7 +8040,8 @@
             "value" : "球面"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.type" : {
       "localizations" : {
@@ -8051,7 +8063,8 @@
             "value" : "ページタイプ"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.radius" : {
       "localizations" : {
@@ -8073,7 +8086,8 @@
             "value" : "球の半径"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.settings" : {
       "localizations" : {
@@ -8095,7 +8109,8 @@
             "value" : "ページ設定"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.closeMenu" : {
       "localizations" : {
@@ -8117,7 +8132,8 @@
             "value" : "ページモードパネルを閉じる"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.outsideFill" : {
       "localizations" : {
@@ -8139,7 +8155,8 @@
             "value" : "範囲外の色"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.fill.white" : {
       "localizations" : {
@@ -8161,7 +8178,8 @@
             "value" : "白"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.fill.black" : {
       "localizations" : {
@@ -8183,7 +8201,8 @@
             "value" : "黒"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "page.surface.fill.transparent" : {
       "localizations" : {
@@ -8205,7 +8224,8 @@
             "value" : "透明"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "显示对页缩略图" : {
       "localizations" : {
@@ -8227,7 +8247,8 @@
             "value" : "見開きの相手ページを表示"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "对页缩略图；上下拖动调整不透明度" : {
       "localizations" : {
@@ -8249,7 +8270,8 @@
             "value" : "相手ページ：上下にドラッグして不透明度を調整"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "反面" : {
       "localizations" : {
@@ -8271,7 +8293,8 @@
             "value" : "裏面"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "显示反面" : {
       "localizations" : {
@@ -8293,7 +8316,8 @@
             "value" : "裏面を表示"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "反面着色" : {
       "localizations" : {
@@ -8315,7 +8339,8 @@
             "value" : "裏面を着色"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "从反面创建选区" : {
       "localizations" : {
@@ -8337,7 +8362,8 @@
             "value" : "裏面から選択範囲を作成"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "图层视差" : {
       "localizations" : {
@@ -8359,7 +8385,8 @@
             "value" : "レイヤー視差"
           }
         }
-      }
+      },
+      "extractionState" : "stale"
     },
     "图层 z" : {
       "localizations" : {
@@ -8379,6 +8406,444 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "レイヤー z"
+          }
+        }
+      },
+      "extractionState" : "stale"
+    },
+    "plugin.accept" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accept result"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結果を適用"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接受结果"
+          }
+        }
+      }
+    },
+    "plugin.after" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Result preview"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結果のプレビュー"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "结果预览"
+          }
+        }
+      }
+    },
+    "plugin.applying" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applying result…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結果を適用中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在应用结果…"
+          }
+        }
+      }
+    },
+    "plugin.before" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入"
+          }
+        }
+      }
+    },
+    "plugin.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel processing"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "処理をキャンセル"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消计算"
+          }
+        }
+      }
+    },
+    "plugin.close" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close plugin panel"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインパネルを閉じる"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭插件面板"
+          }
+        }
+      }
+    },
+    "plugin.error.budget" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The image or history exceeds the processing budget. Reduce the processing area."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像または履歴が処理容量を超えています。処理範囲を小さくしてください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "图像或历史资源超过当前处理预算，请缩小处理范围。"
+          }
+        }
+      }
+    },
+    "plugin.error.empty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The current layer has no pixels to process."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のレイヤーに処理するピクセルがありません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前图层没有可处理的像素。"
+          }
+        }
+      }
+    },
+    "plugin.error.invalid" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid plugin edit. Check the input or run again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインの編集が無効です。入力を確認するか再実行してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "插件编辑无效，请检查输入或重新运行。"
+          }
+        }
+      }
+    },
+    "plugin.error.locked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The target layer or an ancestor folder is locked."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "対象レイヤーまたは親フォルダーがロックされています。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目标图层或其父文件夹已锁定。"
+          }
+        }
+      }
+    },
+    "plugin.error.stale" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The input or edit target changed. Generate a new preview."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力または編集対象が変更されました。プレビューを再生成してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入或编辑目标已改变，请重新生成预览。"
+          }
+        }
+      }
+    },
+    "plugin.error.unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This edit target or plugin version does not support the operation."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の編集対象またはプラグインのバージョンでは実行できません。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前编辑目标或插件版本不支持此操作。"
+          }
+        }
+      }
+    },
+    "plugin.grayscale" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grayscale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "グレースケール"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "灰度处理"
+          }
+        }
+      }
+    },
+    "plugin.preview.processing" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generating preview…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューを生成中…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在生成预览…"
+          }
+        }
+      }
+    },
+    "plugin.preview.waiting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for preview"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビュー待ち"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待预览"
+          }
+        }
+      }
+    },
+    "plugin.run" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate preview"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビューを生成"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成预览"
+          }
+        }
+      }
+    },
+    "plugin.scope" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Processes raw pixels of the current raster layer. Selection limits output. Accept creates a result layer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在のラスターレイヤーの元画像を処理します。選択範囲で出力を制限し、適用時に結果レイヤーを作成します。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理当前栅格图层的原始像素，选区限制输出范围。接受后新建结果图层。"
+          }
+        }
+      }
+    },
+    "plugin.strength" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strength"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強度"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理强度"
+          }
+        }
+      }
+    },
+    "plugin.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Plugins"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブプラグイン"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生插件"
           }
         }
       }

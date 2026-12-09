@@ -55,6 +55,8 @@ python3 Tests/Localization/check.py
 Tests/Localization/run.sh /tmp/mangar-derived/Build/Products/Debug-iphoneos/Mangar.app
 ```
 
+原生插件 SDK、iOS 宿主测试与面板验证命令见[原生插件执行流程与样例](native-plugin-execution-plan.md#验证命令)。
+
 布局、Apple Pencil 输入和触摸手势需结合真机交互验证。
 
 ## 代码结构
@@ -62,6 +64,8 @@ Tests/Localization/run.sh /tmp/mangar-derived/Build/Products/Debug-iphoneos/Mang
 | 目录 | 职责 |
 | --- | --- |
 | `Mangar/Editor` | 文档模型、编辑会话、命令历史、页面布局与坐标规则 |
+| `Mangar/Plugins` | 原生插件注册、参数界面、图像任务、结果准备与预览 |
+| `Packages/MangarPluginKit` | 独立插件 SDK、原生灰度样例及命令行演示 |
 | `Mangar/Rendering` | 图块索引与驻留、LOD、选区、图层合成和画布视口 |
 | `Mangar/Brushes` | 笔刷模型、预设、素材、运行时、GPU 内核与参数界面 |
 | `Mangar/Preview3D` | 展示形式、布局、几何、渲染器及预览界面 |

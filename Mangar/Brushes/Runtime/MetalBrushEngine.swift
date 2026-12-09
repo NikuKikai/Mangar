@@ -84,9 +84,10 @@ final class MetalBrushEngine {
 
     func cancel() { transaction = nil }
 
+    private(set) var gpuFailure: Error?
     func synchronize() {
         lastSubmission?.waitUntilCompleted()
-        if let error = lastSubmission?.error { assertionFailure("Brush GPU failure: \(error)") }
+        if let error = lastSubmission?.error { gpuFailure = error }
         lastSubmission = nil
     }
 

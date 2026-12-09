@@ -1,8 +1,9 @@
 import Compression
 import Foundation
+import MangarImagePrimitives
 
-enum TileCodec {
-    enum CodecError: Error { case invalidTile, compressionFailed, corruptedTile }
+nonisolated enum TileCodec {
+    enum CodecError: Error { case invalidTile, compressionFailed, corruptedTile, missingBacking }
 
     private static let magic = Data([0x4D, 0x47, 0x54, 0x32]) // MGT2
     static let rawSize = CanvasConstants.tileSize * CanvasConstants.tileSize * 4
@@ -54,6 +55,8 @@ enum TileCodec {
     }
 
     private static func checksum(_ data: Data) -> UInt64 {
-        data.reduce(0xcbf29ce484222325) { ($0 ^ UInt64($1)) &* 0x100000001b3 }
+        data.withUnsafeBytes { raw in
+            mangar_pixel_checksum(raw.bindMemory(to:UInt8.self).baseAddress!,raw.count)
+        }
     }
 }

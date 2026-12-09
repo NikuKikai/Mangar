@@ -176,6 +176,7 @@ struct ContentView: View {
         }
         .environment(\.locale, (AppLanguage(rawValue: interfaceLanguage) ?? .system).locale)
         .onAppear { refreshProjects() }
+        .onChange(of:showingProjectManager) { _, showing in if showing { session?.plugins.close() } }
         .alert(L10n.text("项目操作失败"), isPresented: Binding(
             get: { projectError != nil },
             set: { if !$0 { projectError = nil } })) {
@@ -411,6 +412,8 @@ private struct EditorWorkspace: View {
                 ExportSettingsView(session: session, close: { showExport = false })
             }
         }
+        .overlay { NativePluginPanel(controller:session.plugins) }
+        .onDisappear { session.plugins.close() }
         .preferredColorScheme(.dark)
         .overlay {
             if let bookPreview {
@@ -691,6 +694,14 @@ private struct EditorWorkspace: View {
                 Label(L10n.text("全局压感曲线"), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                     .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
             }
+            Button {
+                showAppMenu = false
+                session.plugins.present()
+            } label: {
+                Label(L10n.text("plugin.title"),systemImage:"puzzlepiece.extension")
+                    .frame(maxWidth:.infinity,minHeight:27,alignment:.leading)
+            }
+            .disabled(workspaceView != .canvas)
             Button {
                 showAppMenu = false
                 showExport = true

@@ -52,6 +52,7 @@ final class TileContentTracker {
         else { pending.removeAll() }
     }
     func synchronize() { lastCommand?.waitUntilCompleted() }
+    var gpuFailure: Error? { pending.values.compactMap { $0.command.error }.first ?? lastCommand?.error }
 
     /// Only completed measurements of the currently published texture can retire a tile.
     @discardableResult

@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UIKit
+import MangarPluginSDK
 
 @MainActor
 final class EditorSession: ObservableObject {
@@ -160,6 +161,9 @@ final class EditorSession: ObservableObject {
         return DocumentPreviewSource(manifest: manifest, currentPage: page,
             currentArchive: archive, store: store)
     }
+    private let pluginSessionID = UUID()
+    private let pluginProjectID = UUID()
+    lazy var plugins = NativePluginController(session:self)
     private var history: CommandHistory
     private let inkClock = ContinuousInkClock()
     private var strokeStartTime: TimeInterval = 0
@@ -816,11 +820,18 @@ final class EditorSession: ObservableObject {
         cancelSelection()
         guard history.canUndo else { return }
         let command = history.commands[history.cursor - 1]
+        if case .gpuTransaction(let transaction)=command {
+            do {
+                try renderer.validateGPUTransaction(transaction,forward:false)
+                page.layers=transaction.beforeLayers; renderer.page=page
+                renderer.installGPUTransaction(transaction,forward:false)
+                reconcileLayerSelection()
+            } catch { message=error.localizedDescription; return }
+        } else if !rebuild(to:history.cursor-1) { return }
         history.cursor -= 1
-        rebuild(to: history.cursor)
         historyRevision += 1
         if case .selection = command { return }
-        renderer.markAllTilesDirty()
+        if case .gpuTransaction = command {} else { renderer.markAllTilesDirty() }
         needsSave = true
     }
 
@@ -830,11 +841,18 @@ final class EditorSession: ObservableObject {
         cancelSelection()
         guard history.canRedo else { return }
         let command = history.commands[history.cursor]
+        if case .gpuTransaction(let transaction)=command {
+            do {
+                try renderer.validateGPUTransaction(transaction,forward:true)
+                page.layers=transaction.afterLayers; renderer.page=page
+                renderer.installGPUTransaction(transaction,forward:true)
+                reconcileLayerSelection()
+            } catch { message=error.localizedDescription; return }
+        } else if !rebuild(to:history.cursor+1) { return }
         history.cursor += 1
-        rebuild(to: history.cursor)
         historyRevision += 1
         if case .selection = command { return }
-        renderer.markAllTilesDirty()
+        if case .gpuTransaction = command {} else { renderer.markAllTilesDirty() }
         needsSave = true
     }
 
@@ -933,6 +951,7 @@ final class EditorSession: ObservableObject {
     }
 
     private func replacePages(_ ids: [UUID], outputs: [ConvertedPage]) throws {
+        plugins.close()
         guard let index = manifest.pageIDs.firstIndex(where: { ids.contains($0) }) else { return }
         var updated = manifest
         updated.pageIDs.removeAll { ids.contains($0) }
@@ -971,6 +990,7 @@ final class EditorSession: ObservableObject {
         endLayerPropertyEdit()
         guard manifest.pageIDs.contains(id) else { return false }
         guard id != page.id else { return true }
+        plugins.close()
         cancelStroke()
         cancelSelection()
         guard persist() else { return false }
@@ -1042,40 +1062,79 @@ final class EditorSession: ObservableObject {
                      time: time, altitude: Double(altitude), azimuth: Double(azimuth))
     }
 
-    private func perform(_ command: EditCommand) {
+    @discardableResult
+    private func perform(_ command: EditCommand) -> Bool {
         endLayerPropertyEdit()
-        if history.cursor < history.commands.count {
-            history.commands.removeSubrange(history.cursor...)
-        }
-        apply(command)
-        reconcileLayerSelection()
-        history.commands.append(command)
-        history.cursor += 1
-        if history.commands.count > history.limit {
-            let currentCursor = history.cursor
-            rebuild(to: 1)
-            do { history.checkpoint = DocumentCheckpoint(page: page, archive: try renderer.checkpointArchive(), selection: renderer.selection) } catch {
-                rebuild(to:currentCursor)
-                message = error.localizedDescription; historyRevision += 1; needsSave = true
-                return
+        do {
+            try EditorMutationService.validate(command, page: page)
+            // Prepare compaction before touching the current document or Redo branch.
+            let next = try historyAppending(command)
+            try apply(command)
+            history = next
+            if case .gpuTransaction(let transaction)=command {
+                let versions=transaction.versions
+                Task { await GPUHistoryArchiver.shared.enqueue(versions) }
             }
-            history.commands.removeFirst()
-            history.cursor = currentCursor - 1
-            rebuild(to: history.cursor)
-            renderer.markAllTilesDirty()
+            reconcileLayerSelection()
+            historyRevision += 1
+            if case .selection = command { return true }
+            needsSave = true
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
         }
-        historyRevision += 1
-        if case .selection = command { return }
-        needsSave = true
     }
 
-    private func rebuild(to count: Int) {
-        page = history.checkpoint.page
-        renderer.page = page
-        if let archive = history.checkpoint.archive { do { try renderer.restore(archive) } catch { message = error.localizedDescription; return } } else { renderer.restore(history.checkpoint.tiles) }
-        renderer.restoreSelection(history.checkpoint.selection)
-        for command in history.commands.prefix(count) { apply(command) }
-        reconcileLayerSelection()
+    private func historyAppending(_ command: EditCommand) throws -> CommandHistory {
+        var next = history
+        next.commands = Array(next.commands.prefix(next.cursor))
+        next.commands.append(command)
+        next.cursor = next.commands.count
+        while next.commands.count > next.limit || next.rasterByteCount > EditorMutationService.historyByteBudget {
+            if case .gpuTransaction(let transaction)=next.commands[0] {
+                var checkpoint=next.checkpoint
+                checkpoint.archive=try checkpoint.archive?.clone()
+                for patch in transaction.patches {
+                    checkpoint.archive?.remove(patch.key); checkpoint.tiles.removeValue(forKey:patch.key)
+                    checkpoint.gpuTiles[patch.key]=patch.after
+                }
+                checkpoint.page.layers=transaction.afterLayers
+                next.checkpoint=checkpoint
+            } else { next.checkpoint = try prepareRebuild(history:next,count:1) }
+            next.commands.removeFirst()
+            next.cursor -= 1
+        }
+        return next
+    }
+
+    private func prepareRebuild(history source: CommandHistory, count: Int) throws -> DocumentCheckpoint {
+        let staged = try MetalCanvasRenderer(page: source.checkpoint.page, supportsParallax: renderer.supportsParallax)
+        try staged.installGPUCheckpoint(source.checkpoint)
+        var record = source.checkpoint.page
+        for command in source.commands.prefix(count) {
+            try EditorMutationService.apply(command, page: &record, renderer: staged)
+        }
+        staged.page=record
+        let checkpoint=try staged.gpuCheckpoint()
+        let versions=Array(checkpoint.gpuTiles.values)
+        Task { await GPUHistoryArchiver.shared.enqueue(versions) }
+        return checkpoint
+    }
+
+    @discardableResult
+    private func rebuild(to count: Int) -> Bool {
+        do {
+            let ready = try prepareRebuild(history: history, count: count)
+            try renderer.installGPUCheckpoint(ready)
+            page = ready.page
+            renderer.page = page
+            reconcileLayerSelection()
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
     }
 
     private func reconcileLayerSelection() {
@@ -1093,51 +1152,8 @@ final class EditorSession: ObservableObject {
         perform(.setPageSurface(value))
     }
 
-    private func apply(_ command: EditCommand) {
-        switch command {
-        case .setPageSurface(let surface):
-            page.surface = surface.normalized
-        case .clearLayer(let clear):
-            guard page.layers.contains(where: { $0.id == clear.layerID }) else { return }
-            renderer.commitClear(clear)
-        case .bucketFill(let fill):
-            guard page.layers.contains(where: { $0.id == fill.layerID }) else { return }
-            renderer.commitBucketFill(fill)
-        case .lassoFill(let fill):
-            guard page.layers.contains(where: { $0.id == fill.layerID }) else { return }
-            renderer.commitLassoFill(fill)
-        case .stroke(let stroke):
-            guard page.layers.contains(where: { $0.id == stroke.layerID }) else { return }
-            renderer.commit(stroke)
-        case .selection(let operation):
-            renderer.applySelection(operation)
-        case .addLayer(let layer, let index):
-            page.layers.insert(layer, at: min(max(0, index), page.layers.count))
-        case .removeLayer(let id):
-            page.layers.removeAll { $0.id == id }
-            renderer.removeTiles(for: id)
-        case .moveLayer(let id, let index):
-            guard let old = page.layers.firstIndex(where: { $0.id == id }) else { return }
-            let layer = page.layers.remove(at: old)
-            page.layers.insert(layer, at: min(max(0, index), page.layers.count))
-        case .setVisibility(let id, let visible):
-            guard let index = page.layers.firstIndex(where: { $0.id == id }) else { return }
-            page.layers[index].isVisible = visible
-        case .setLocked(let id, let locked):
-            guard let index = page.layers.firstIndex(where: { $0.id == id }) else { return }
-            page.layers[index].isLocked = locked
-        case .replaceLayerStack(let layers):
-            let retained = Set(layers.map(\.id))
-            for old in page.layers where !retained.contains(old.id) {
-                renderer.removeTiles(for: old.id)
-            }
-            for old in page.layers where old.hasMask && layers.contains(where: { $0.id == old.id && !$0.hasMask }) {
-                renderer.removeTiles(for: old.id, target: .mask)
-            }
-            page.layers = layers
-        }
-        renderer.page = page
-        renderer.view?.setNeedsDisplay()
+    private func apply(_ command: EditCommand) throws {
+        try EditorMutationService.apply(command, page: &page, renderer: renderer)
     }
 
     @discardableResult
@@ -1188,4 +1204,128 @@ final class EditorSession: ObservableObject {
         history = CommandHistory(checkpoint: DocumentCheckpoint(page: newPage, tiles: tiles))
         historyRevision += 1
     }
+    func preparePluginInput() throws -> (PluginInput,[UInt8]?) {
+        endStroke(); endLayerPropertyEdit(); cancelSelection(); releaseModifiers()
+        guard !isFilling, selectedEditTarget == .content, let id = selectedLayerID else {
+            throw EditorMutationError.unavailable
+        }
+        let source = PluginSource(sessionID:pluginSessionID,projectID:pluginProjectID,
+                                  pageID:page.id,layerID:id,revision:UInt64(historyRevision))
+        return try renderer.pluginInput(source:source)
+    }
+
+    func validatePluginSource(_ source: PluginSource) throws {
+        guard source.sessionID == pluginSessionID, source.projectID == pluginProjectID,
+              source.pageID == page.id, source.layerID == selectedLayerID,
+              source.revision == UInt64(historyRevision), selectedEditTarget == .content,
+              activeStroke == nil, layerPropertyOriginal == nil, regionTool == nil, !isFilling else {
+            throw EditorMutationError.staleInput
+        }
+        try EditorMutationService.validateTarget(source.layerID,target:.content,page:page)
+    }
+
+    @discardableResult
+    func commitPluginResult(_ result: PluginResult, prepared: [PreparedPluginEdit]) throws -> Bool {
+        try validatePluginSource(result.source)
+        guard let source = page.layers.first(where: { $0.id == result.source.layerID }),
+              !prepared.isEmpty else { throw EditorMutationError.invalidOperation }
+        var projected = page
+        var patches: [RasterTilePatch] = []
+        for edit in prepared {
+            switch edit {
+            case .image(let name, let tiles):
+                guard let sourceIndex = projected.layers.firstIndex(where: { $0.id == source.id }) else {
+                    throw EditorMutationError.invalidOperation
+                }
+                var layer = LayerRecord(name:name,parentID:source.parentID)
+                layer.z = source.z; layer.isParallaxEnabled = source.isParallaxEnabled
+                projected.layers.insert(layer,at:sourceIndex+1)
+                patches += tiles.map { RasterTilePatch(key:TileKey(layerID:layer.id,x:$0.x,y:$0.y),encodedPixels:$0.encodedPixels) }
+            case .layer(let operation):
+                switch operation {
+                case .renameLayer(let id, let name):
+                    guard let i = projected.layers.firstIndex(where: { $0.id == id }),
+                          !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, name.count <= 256 else {
+                        throw EditorMutationError.invalidOperation
+                    }
+                    projected.layers[i].name = name.trimmingCharacters(in:.whitespacesAndNewlines)
+                case .setLayerOpacity(let id, let opacity):
+                    guard let i = projected.layers.firstIndex(where: { $0.id == id }), opacity.isFinite, (0...1).contains(opacity) else {
+                        throw EditorMutationError.invalidOperation
+                    }
+                    projected.layers[i].opacity = opacity
+                case .setLayerVisibility(let id, let visible):
+                    guard let i = projected.layers.firstIndex(where: { $0.id == id }) else { throw EditorMutationError.invalidOperation }
+                    projected.layers[i].isVisible = visible
+                case .removeLayer(let id):
+                    let ids = projected.layers.filter { $0.id == id || projected.isDescendant($0.id,of:id) }.map(\.id)
+                    guard !ids.isEmpty, ids.allSatisfy({ !projected.isEffectivelyLocked($0) }) else { throw EditorMutationError.locked }
+                    projected.layers.removeAll { ids.contains($0.id) }
+                case .createRasterLayer: throw EditorMutationError.invalidOperation
+                }
+            }
+            try EditorMutationService.validateLayers(projected.layers,replacing:page)
+        }
+        return perform(.rasterTransaction(RasterTransactionCommand(label:result.label,layers:projected.layers,patches:patches)))
+    }
+
+    func prepareGPUPluginInvocation() throws -> (PluginGPUInput,PluginGPUContext) {
+        endStroke(); endLayerPropertyEdit(); cancelSelection(); releaseModifiers()
+        guard !isFilling, let id=selectedLayerID, let primary=selectedLayer else { throw EditorMutationError.unavailable }
+        let target: PluginPixelTarget=selectedEditTarget == .mask ? .mask:.content
+        guard target != .mask || primary.hasMask else { throw EditorMutationError.unavailable }
+        let source=PluginSource(sessionID:pluginSessionID,projectID:pluginProjectID,pageID:page.id,layerID:id,revision:UInt64(historyRevision))
+        let capture=GPUPluginSourceCapture(source:source,target:target,selection:renderer.selection,offsets:renderer.pluginLayerOffsets)
+        let context=try renderer.makePluginGPUContext { [weak self] request,context in
+            guard let self else { throw PluginGPUError.cancelled }
+            return try await self.providePluginGPUImage(request,capture:capture,context:context)
+        }
+        let descriptors=page.layers.map { PluginLayerDescriptor(id:$0.id,name:$0.name,parentID:$0.parentID,isRaster:$0.kind == .paint,
+            hasMask:$0.hasMask,isLocked:page.isEffectivelyLocked($0.id),z:$0.z,isParallaxEnabled:$0.isParallaxEnabled) }
+        let region: PluginRegion?
+        if let selection=capture.selection, selection.defaultCoverage == 0, !selection.bounds.isNull, !selection.bounds.isInfinite, !selection.bounds.isEmpty {
+            let offset=capture.offsets[id] ?? .zero
+            let rect=selection.bounds.offsetBy(dx:-offset.x,dy:-offset.y).integral
+            region=try PluginRegion(x:Int(rect.minX),y:Int(rect.minY),width:Int(rect.width),height:Int(rect.height))
+        } else { region=nil }
+        return (PluginGPUInput(source:source,target:target,layers:descriptors,hasSelection:capture.selection != nil,selectionBounds:region,
+            layerOffsets:capture.offsets.mapValues { PluginPoint(x:$0.x,y:$0.y) },parallaxUnitOffset:renderer.pluginParallaxUnitOffset),context)
+    }
+
+    private func providePluginGPUImage(_ request: PluginGPUImageRequest,capture: GPUPluginSourceCapture,
+                                      context: PluginGPUContext) async throws -> PluginGPUImage {
+        try validateGPUPluginSource(capture.source,target:capture.target)
+        switch request {
+        case .layer(let id,let target,let region):
+            let image=try await renderer.pluginGPULayer(id:id,target:target == .mask ? .mask:.content,region:region,context:context)
+            try validateGPUPluginSource(capture.source,target:capture.target)
+            return image
+        case .selection(let id,let region):
+            guard page.layers.contains(where:{$0.id == id}) else { throw EditorMutationError.invalidOperation }
+            return try renderer.pluginGPUSelection(capture.selection,offset:capture.offsets[id] ?? .zero,region:region,context:context)
+        case .selectionTranslated(let offset,let region):
+            guard offset.x.isFinite, offset.y.isFinite, abs(offset.x) <= 1_073_741_824, abs(offset.y) <= 1_073_741_824 else { throw EditorMutationError.invalidOperation }
+            return try renderer.pluginGPUSelection(capture.selection,offset:CGPoint(x:offset.x,y:offset.y),region:region,context:context)
+        case .composite(let region):
+            return try await renderer.pluginGPUComposite(region:region,context:context)
+        }
+    }
+
+    func validateGPUPluginSource(_ source: PluginSource,target: PluginPixelTarget) throws {
+        guard source.sessionID == pluginSessionID, source.projectID == pluginProjectID,
+              source.pageID == page.id, source.layerID == selectedLayerID,
+              source.revision == UInt64(historyRevision), target == (selectedEditTarget == .mask ? .mask:.content),
+              activeStroke == nil, layerPropertyOriginal == nil, regionTool == nil, !isFilling,
+              let primary=selectedLayer, target != .mask || primary.hasMask else { throw EditorMutationError.staleInput }
+    }
+
+    func commitGPUPluginResult(_ prepared: PreparedGPUPluginResult,input: PluginGPUInput) throws -> Bool {
+        try validateGPUPluginSource(input.source,target:input.target)
+        var transaction=prepared.transaction
+        transaction.patches=transaction.patches.map { GPUTexturePatch(key:$0.key,before:renderer.gpuVersion(for:$0.key),after:$0.after) }
+        let before=transaction.patches.compactMap(\.before)
+        defer { Task { await GPUHistoryArchiver.shared.enqueue(before) } }
+        return perform(.gpuTransaction(transaction))
+    }
+
 }

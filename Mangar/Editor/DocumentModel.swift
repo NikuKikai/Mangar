@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-enum CanvasConstants {
+nonisolated enum CanvasConstants {
     static let tileSize = 256
     static let defaultWidth = 2048
     static let defaultHeight = 2048
@@ -428,6 +428,8 @@ struct ClearLayerCommand: Codable {
 }
 
 enum EditCommand: Codable {
+    case gpuTransaction(GPUTransactionCommand)
+    case rasterTransaction(RasterTransactionCommand)
     case setPageSurface(PageSurface)
     case clearLayer(ClearLayerCommand)
     case lassoFill(LassoFillCommand)
@@ -442,11 +444,25 @@ enum EditCommand: Codable {
     case replaceLayerStack([LayerRecord])
 }
 
+/// Host-owned, compressed results. Replay never calls plugin code.
+struct RasterTilePatch: Codable {
+    var key: TileKey
+    var encodedPixels: Data
+}
+
+struct RasterTransactionCommand: Codable {
+    var label: String
+    var layers: [LayerRecord]
+    var patches: [RasterTilePatch]
+    var byteCount: Int { patches.reduce(0) { $0 + $1.encodedPixels.count } }
+}
+
 struct DocumentCheckpoint {
     var page: PageRecord
     var tiles: [TileKey: Data] = [:]
     var archive: CanvasTileArchive? = nil
     var selection: SelectionSnapshot? = nil
+    var gpuTiles: [TileKey:GPUHistoryTile] = [:]
 }
 
 struct CommandHistory {
@@ -454,6 +470,19 @@ struct CommandHistory {
     var commands: [EditCommand] = []
     var cursor = 0
     let limit = 48
+
+    var rasterByteCount: Int {
+        var seen=Set<UUID>()
+        return commands.reduce(0) { total, command in
+            if case .rasterTransaction(let transaction) = command { return total + transaction.byteCount }
+            if case .gpuTransaction(let transaction) = command {
+                return total+transaction.versions.reduce(0) { sum,version in
+                    seen.insert(version.id).inserted ? sum+version.byteCount:sum
+                }
+            }
+            return total
+        }
+    }
 
     var canUndo: Bool { cursor > 0 }
     var canRedo: Bool { cursor < commands.count }

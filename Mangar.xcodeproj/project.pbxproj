@@ -6,9 +6,27 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B10000000000000000000001 /* MangarPluginSDK in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000003 /* MangarPluginSDK */; };
+		B10000000000000000000002 /* GrayscalePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000004 /* GrayscalePlugin */; };
+		C10000000000000000000001 /* Tests/PluginHost/PluginHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C10000000000000000000004 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 147577D43070DA9800A2CE7E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 147577DB3070DA9800A2CE7E;
+			remoteInfo = Mangar;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		147577DC3070DA9800A2CE7E /* Mangar.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mangar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000001 /* Config/Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
+		C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/PluginHost/PluginHostTests.swift; sourceTree = SOURCE_ROOT; };
+		C10000000000000000000003 /* MangarPluginTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = MangarPluginTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -24,6 +42,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B10000000000000000000001 /* MangarPluginSDK in Frameworks */,
+				B10000000000000000000002 /* GrayscalePlugin in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -33,6 +53,7 @@
 		147577D33070DA9700A2CE7E = {
 			isa = PBXGroup;
 			children = (
+				C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */,
 				A10000000000000000000001 /* Config/Signing.xcconfig */,
 				147577DE3070DA9800A2CE7E /* Mangar */,
 				147577DD3070DA9800A2CE7E /* Products */,
@@ -42,6 +63,7 @@
 		147577DD3070DA9800A2CE7E /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				C10000000000000000000003 /* MangarPluginTests.xctest */,
 				147577DC3070DA9800A2CE7E /* Mangar.app */,
 			);
 			name = Products;
@@ -67,10 +89,28 @@
 			);
 			name = Mangar;
 			packageProductDependencies = (
+				B10000000000000000000003 /* MangarPluginSDK */,
+				B10000000000000000000004 /* GrayscalePlugin */,
 			);
 			productName = Mangar;
 			productReference = 147577DC3070DA9800A2CE7E /* Mangar.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C10000000000000000000006 /* MangarPluginTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C10000000000000000000007 /* Build configuration list for PBXNativeTarget "MangarPluginTests" */;
+			buildPhases = (
+				C10000000000000000000008 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C10000000000000000000005 /* PBXTargetDependency */,
+			);
+			name = MangarPluginTests;
+			productName = MangarPluginTests;
+			productReference = C10000000000000000000003 /* MangarPluginTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -98,11 +138,15 @@
 			);
 			mainGroup = 147577D33070DA9700A2CE7E;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 147577DD3070DA9800A2CE7E /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				C10000000000000000000006 /* MangarPluginTests */,
 				147577DB3070DA9800A2CE7E /* Mangar */,
 			);
 		};
@@ -126,7 +170,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C10000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C10000000000000000000001 /* Tests/PluginHost/PluginHostTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C10000000000000000000005 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 147577DB3070DA9800A2CE7E /* Mangar */;
+			targetProxy = C10000000000000000000004 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		147577E53070DA9900A2CE7E /* Debug */ = {
@@ -339,6 +399,40 @@
 			};
 			name = Release;
 		};
+		C10000000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mangar.PluginTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mangar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Mangar";
+			};
+			name = Debug;
+		};
+		C10000000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.mangar.PluginTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Mangar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Mangar";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -360,7 +454,36 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		C10000000000000000000007 /* Build configuration list for PBXNativeTarget "MangarPluginTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000000000000000000009 /* Debug */,
+				C10000000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MangarPluginKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B10000000000000000000003 /* MangarPluginSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */;
+			productName = MangarPluginSDK;
+		};
+		B10000000000000000000004 /* GrayscalePlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */;
+			productName = GrayscalePlugin;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 147577D43070DA9800A2CE7E /* Project object */;
 }

@@ -3,6 +3,7 @@
 - [项目概览](../README.md)
 - [功能说明](features.md)：当前功能、交互和限制。
 - [开发指南](development.md)：环境、构建、验证与代码结构。
+- [原生插件执行流程与样例](native-plugin-execution-plan.md)：随 App 发布的通用 GPU 插件接口、图块事务与灰度处理样例。
 
 ## 架构决策记录
 
@@ -28,6 +29,9 @@ ADR 记录决策提出时的背景、方案及约束，不作为当前功能清�
 - [ADR 0018 · 编辑视图中的对页参考](adr/0018-facing-page-reference.md)
 - [ADR 0019 · 透明对页、反面参考与 3D 书页](adr/0019-transparent-page-references.md)
 - [ADR 0020 · 普通平面图层视差](adr/0020-layer-parallax.md)
+- [ADR 0021 · 随 App 发布的原生图像插件](adr/0021-native-image-plugins.md)
+
+- [ADR 0022 · 通用 GPU 插件资源与图块历史](adr/0022-gpu-plugin-resources-and-history.md)
 
 ## 第三方来源与许可
 

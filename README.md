@@ -1,6 +1,28 @@
 # Mangar
 
+**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
+
 A manga drawing app for iPad, built with SwiftUI and Metal, with sparse tile storage, GPU brushes, and GPU layer compositing.
+
+## Interaction and Previews
+
+### Slide to select
+
+Drag right from the brush button, move to the brush you want, then lift to select it. The entire sequence is one continuous gesture.
+
+![Slide to select a brush. Drag right from the tool button, move to the desired brush, then lift to select it.](docs/images/readme/slide-to-select.png)
+
+### Unrestricted canvas
+
+These strokes were rendered on an unrestricted canvas in a viewport starting at `(-126000, -85000)`. The rulers show the corresponding canvas coordinates.
+
+![Blue, gray, and red brush strokes with ruler ticks around −126,000 on the horizontal axis and −85,000 on the vertical axis.](docs/images/readme/unlimited-canvas.jpg)
+
+### 3D book preview
+
+The preview follows the artwork’s transparent outline as the sheet bends and turns. Shown here are an open spread and a page mid-turn, using pages 5–8 of [Q by NikuKikai](https://nikukikai.art/Q/?lang=jpn).
+
+![An open circular manga spread and a mid-turn view of the same book, showing how the curved paper edge follows the page.](docs/images/readme/irregular-paper-3d.jpg)
 
 ## Features
 
@@ -27,6 +49,8 @@ See the [development guide](docs/development.md) for signing configuration, comm
 - [Documentation index](docs/README.md)
 - [Feature guide](docs/features.md)
 - [Development guide](docs/development.md)
+- [Partner developer guide](docs/partner-developer-guide.md)
+- [Plugin architecture and extension map for developers and agents](docs/plugin-integration-map.md)
 - [Native plugin architecture and integration](docs/native-plugin-execution-plan.md)
 - [Architecture decision records](docs/README.md#架构决策记录)
 

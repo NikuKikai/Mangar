@@ -4,8 +4,8 @@
 
 ## 执行流程
 
-1. 在 `NativePluginRegistry` 注册 `makeGPUPlugin` 工厂和 SwiftUI 参数视图。
-2. 打开面板时捕获来源 token、图层描述、选区和坐标偏移。输入图像按需请求，未请求的图层不读取。
+1. 插件模块通过 `MangarPluginUI` 提供 `NativePluginContribution`，包含工厂、有类型的配置和 SwiftUI 参数视图，宿主在 `NativePluginRegistry` 登记。默认手动执行，快速滤镜可选择自动预览。若提供独立预览阶段，自动刷新只返回预览图，正式生成由用户触发。
+2. 开始运行时捕获来源 token、图层描述、选区、有限页面边界和坐标偏移。插件可先查询图层像素边界，再按需请求输入图像。
 3. 插件实现 `NativeGPUImagePlugin.process`，使用上下文获取 GPU 图块、区域或页面合成。任意 Metal / MPS / Core ML 适配算法均可在这一边界内工作。
 4. 插件用独立输出构建器写纹理并 `finish`。GPU 校验及元数据归约完成后得到不可变结果，返回批量编辑提案。
 5. 宿主在影子文档上验证整批结果，处理连续区域合并与冻结选区。输入、输出直接通过 Metal 绘制到面板；关闭丢弃结果，参数变化取消旧任务并复用有效输入。
@@ -17,6 +17,7 @@
 | 需求 | 公开入口 |
 | --- | --- |
 | 多图层 / 蒙版输入 | `requestImage(.layer(...))` |
+| 决定处理范围 | `PluginGPUInput.pageBounds`、`selectionBounds`、`context.layerBounds(id:target:)` |
 | 页面合成 | `requestImage(.composite(region:))` |
 | 选区 | `.selection` / `.selectionTranslated`，宿主也统一约束结果写入 |
 | 稀疏图块 / 零拷贝读取 | `readOnlyTiles` / `readTile` |
@@ -28,6 +29,8 @@
 | 资源与任务 | 限额、计数器、外部分配 lease、取消、GPU 错误传播 |
 
 RGBA8 采用 sRGB 编码及预乘 alpha，蒙版是 R8 覆盖率。图层像素使用图层局部坐标，允许负数；页面合成使用页面坐标及正常导出视角，包含图层显示效果，不包含视口缩放、旋转及视差相机偏移。新图层可以独立指定父节点、插入位置、视差深度、混合模式、不透明度与蒙版，宿主据此投影冻结选区。
+
+`layerBounds` 查询非默认像素所在区域，不加载图块像素。空层返回 `nil`，纯默认白色蒙版也返回 `nil`。旧图块缺少精确边界时按完整图块计入。GPU 区域读取和 CPU 导出使用同一套边界规则。透明模式在图像外补零，clamp 模式取最近的边缘像素，图像内缺失的图块仍用表面的默认值。
 
 原生模块必须遵守只读输入和封存后不可修改的约定；该 SDK 不是恶意原生代码沙箱。`submit` 内只编码，不提交 / 保留 command buffer。使用外部框架时，应保留输入视图和分配 lease 至 GPU 完成。默认受管理预算 256 MiB，单次聚合区域最多 16,777,216 像素；CPU 导出最多 64 MiB。非驻留磁盘输入需要解压和上传，计数器将它与插件显式 CPU 传输分开记录。
 

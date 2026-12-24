@@ -1276,7 +1276,10 @@ final class EditorSession: ObservableObject {
         guard target != .mask || primary.hasMask else { throw EditorMutationError.unavailable }
         let source=PluginSource(sessionID:pluginSessionID,projectID:pluginProjectID,pageID:page.id,layerID:id,revision:UInt64(historyRevision))
         let capture=GPUPluginSourceCapture(source:source,target:target,selection:renderer.selection,offsets:renderer.pluginLayerOffsets)
-        let context=try renderer.makePluginGPUContext { [weak self] request,context in
+        let context=try renderer.makePluginGPUContext(layerBoundsProvider: { [weak self] id,target,context in
+            guard let self else { throw PluginGPUError.cancelled }
+            return try await self.providePluginGPULayerBounds(id:id,target:target,capture:capture,context:context)
+        }) { [weak self] request,context in
             guard let self else { throw PluginGPUError.cancelled }
             return try await self.providePluginGPUImage(request,capture:capture,context:context)
         }
@@ -1288,27 +1291,40 @@ final class EditorSession: ObservableObject {
             let rect=selection.bounds.offsetBy(dx:-offset.x,dy:-offset.y).integral
             region=try PluginRegion(x:Int(rect.minX),y:Int(rect.minY),width:Int(rect.width),height:Int(rect.height))
         } else { region=nil }
+        let pageBounds = try page.boundary.finiteRect.map {
+            try PluginRegion(x:Int($0.minX),y:Int($0.minY),width:Int($0.width),height:Int($0.height))
+        }
         return (PluginGPUInput(source:source,target:target,layers:descriptors,hasSelection:capture.selection != nil,selectionBounds:region,
-            layerOffsets:capture.offsets.mapValues { PluginPoint(x:$0.x,y:$0.y) },parallaxUnitOffset:renderer.pluginParallaxUnitOffset),context)
+            layerOffsets:capture.offsets.mapValues { PluginPoint(x:$0.x,y:$0.y) },parallaxUnitOffset:renderer.pluginParallaxUnitOffset,
+            pageBounds:pageBounds),context)
+    }
+
+    private func providePluginGPULayerBounds(id: UUID, target: PluginPixelTarget, capture: GPUPluginSourceCapture,
+                                            context: PluginGPUContext) async throws -> PluginRegion? {
+        try validateGPUPluginSource(capture.source,target:capture.target)
+        let bounds = try await renderer.pluginGPULayerBounds(id:id,target:target == .mask ? .mask:.content,context:context)
+        try validateGPUPluginSource(capture.source,target:capture.target)
+        return bounds
     }
 
     private func providePluginGPUImage(_ request: PluginGPUImageRequest,capture: GPUPluginSourceCapture,
                                       context: PluginGPUContext) async throws -> PluginGPUImage {
         try validateGPUPluginSource(capture.source,target:capture.target)
+        let image: PluginGPUImage
         switch request {
         case .layer(let id,let target,let region):
-            let image=try await renderer.pluginGPULayer(id:id,target:target == .mask ? .mask:.content,region:region,context:context)
-            try validateGPUPluginSource(capture.source,target:capture.target)
-            return image
+            image=try await renderer.pluginGPULayer(id:id,target:target == .mask ? .mask:.content,region:region,context:context)
         case .selection(let id,let region):
             guard page.layers.contains(where:{$0.id == id}) else { throw EditorMutationError.invalidOperation }
-            return try renderer.pluginGPUSelection(capture.selection,offset:capture.offsets[id] ?? .zero,region:region,context:context)
+            image=try renderer.pluginGPUSelection(capture.selection,offset:capture.offsets[id] ?? .zero,region:region,context:context)
         case .selectionTranslated(let offset,let region):
             guard offset.x.isFinite, offset.y.isFinite, abs(offset.x) <= 1_073_741_824, abs(offset.y) <= 1_073_741_824 else { throw EditorMutationError.invalidOperation }
-            return try renderer.pluginGPUSelection(capture.selection,offset:CGPoint(x:offset.x,y:offset.y),region:region,context:context)
+            image=try renderer.pluginGPUSelection(capture.selection,offset:CGPoint(x:offset.x,y:offset.y),region:region,context:context)
         case .composite(let region):
-            return try await renderer.pluginGPUComposite(region:region,context:context)
+            image=try await renderer.pluginGPUComposite(region:region,context:context)
         }
+        try validateGPUPluginSource(capture.source,target:capture.target)
+        return image
     }
 
     func validateGPUPluginSource(_ source: PluginSource,target: PluginPixelTarget) throws {

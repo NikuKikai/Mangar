@@ -1,7 +1,9 @@
 import Foundation
 import Combine
 import UIKit
+import SwiftUI
 import MangarPluginSDK
+@_spi(Host) import MangarPluginUI
 
 nonisolated struct PluginRunTimings: Sendable {
     var inputMilliseconds=0.0
@@ -17,6 +19,7 @@ nonisolated struct PluginRunTimings: Sendable {
     }
 }
 nonisolated private enum PluginComputation: Sendable {
+    case preview(PluginGPUImage, PluginGPUInput, PluginGPUContext, Double)
     case cpu(PluginResult,PluginImage?,PluginInput,[UInt8]?,Double,Double)
     case gpu(PluginGPUResult,PluginGPUInput,PluginGPUContext,Double)
 }
@@ -28,9 +31,9 @@ private enum PendingPluginResult {
 @MainActor
 final class NativePluginController: ObservableObject {
     weak var session: EditorSession?
-    let registrations: [NativePluginRegistration]
+    let registrations: [NativePluginContribution]
     @Published var isPresented=false
-    @Published private(set) var parameters: [String:Double] = [:]
+    @Published private var configuration: PluginConfiguration
     @Published private(set) var selectedID: String
     @Published private(set) var progress=0.0
     @Published private(set) var isRunning=false
@@ -53,28 +56,47 @@ final class NativePluginController: ObservableObject {
     private var scheduledPreview: Task<Void,Never>?
     private var pending: PendingPluginResult?
 
-    init(session: EditorSession,registrations: [NativePluginRegistration]? = nil) {
+    init(session: EditorSession,registrations: [NativePluginContribution]? = nil) {
         let registrations=registrations ?? NativePluginRegistry.bundled
         precondition(!registrations.isEmpty && Set(registrations.map(\.id)).count == registrations.count)
         self.session=session; self.registrations=registrations
-        self.selectedID=registrations[0].id; self.parameters=registrations[0].defaults
+        self.selectedID=registrations[0].id; self.configuration=registrations[0].defaults
     }
-    var registration: NativePluginRegistration { registrations.first {$0.id == selectedID}! }
+    var registration: NativePluginContribution { registrations.first {$0.id == selectedID}! }
     var canAccept: Bool { pending != nil && !isRunning }
-    func present() { isPresented=true; run() }
-    func select(_ id: String) {
-        guard id != selectedID, let entry=registrations.first(where:{$0.id == id}) else { return }
-        cancel(); selectedID=id; parameters=entry.defaults
-        if isPresented { run() }
+    func present() {
+        isPresented = true
+        if registration.runPolicy == .automaticPreview { runAutomaticPreview() }
     }
-    func updateParameters(_ values: [String:Double]) {
-        guard values != parameters else { return }
-        parameters=values; cancel(keepingInput:true)
-        guard isPresented else { return }
+    func select(_ id: String) {
+        guard !isCommitting, id != selectedID, let entry = registrations.first(where: { $0.id == id }) else { return }
+        cancel()
+        selectedID = id
+        configuration = entry.defaults
+        if isPresented, entry.runPolicy == .automaticPreview { runAutomaticPreview() }
+    }
+    func settingsView() -> AnyView {
+        let entry = registration
+        return entry.makeSettings(configurationBinding(for: entry.id, defaults: entry.defaults))
+    }
+
+    func configurationBinding(for id: String, defaults: PluginConfiguration) -> Binding<PluginConfiguration> {
+        Binding(
+            get: { self.selectedID == id ? self.configuration : defaults },
+            set: { value in
+                guard self.selectedID == id, !self.isCommitting, self.configuration != value else { return }
+                self.configuration = value
+                self.configurationChanged()
+            }
+        )
+    }
+    private func configurationChanged() {
+        cancel(keepingInput: true)
+        guard isPresented, registration.runPolicy == .automaticPreview else { return }
         scheduledPreview=Task { [weak self] in
             do { try await Task.sleep(for:.milliseconds(250)) } catch { return }
             guard let self, self.isPresented, !Task.isCancelled else { return }
-            self.scheduledPreview=nil; self.run()
+            self.scheduledPreview=nil; self.runAutomaticPreview()
         }
     }
     func cancel(keepingInput: Bool = false) {
@@ -95,17 +117,31 @@ final class NativePluginController: ObservableObject {
         error=Self.errorMessage(failure)
     }
 
-    func run() {
+    func run() { start(previewOnly: false) }
+
+    func runPreview() {
+        guard registration.hasDedicatedPreview else { return }
+        start(previewOnly: true)
+    }
+
+    private func runAutomaticPreview() {
+        start(previewOnly: registration.hasDedicatedPreview)
+    }
+
+    private func start(previewOnly: Bool) {
+        guard isPresented, !isRunning, let session else { return }
         cancel(keepingInput:true)
-        guard let session else { return }
         timings=PluginRunTimings(); gpuCounters=PluginGPUCounters()
         let token=generation
         let sink: PluginProgress = { [weak self] value in await self?.updateProgress(value,generation:token) }
         do {
             let task: Task<PluginComputation,Error>
-            if let factory=registration.makeGPUPlugin {
-                let plugin=try factory(parameters)
-                guard plugin.descriptor.id == selectedID, plugin.descriptor.apiVersion == 2 else { throw EditorMutationError.unavailable }
+            let execution = try registration.makeExecution(configuration: configuration, previewOnly: previewOnly)
+            switch execution {
+            case .gpu, .preview:
+                if case .gpu(let plugin) = execution {
+                    guard plugin.descriptor.id == selectedID, plugin.descriptor.apiVersion == 2 else { throw EditorMutationError.unavailable }
+                }
                 let started=ContinuousClock.now
                 let input: PluginGPUInput, context: PluginGPUContext
                 if let cached=cachedGPUInput, (try? session.validateGPUPluginSource(cached.0.source,target:cached.0.target)) != nil {
@@ -117,12 +153,21 @@ final class NativePluginController: ObservableObject {
                 context.setPreviewObserver { [weak self] image in await self?.showGPUInput(image,generation:token) }
                 task=Task.detached(priority:.userInitiated) {
                     let start=ContinuousClock.now
-                    let result=try await plugin.process(input,context:context,progress:sink)
-                    try context.checkCancellation()
-                    return .gpu(result,input,context,PluginRunTimings.milliseconds(since:start))
+                    switch execution {
+                    case .gpu(let plugin):
+                        let result = try await plugin.process(input, context: context, progress: sink)
+                        try context.checkCancellation()
+                        return .gpu(result, input, context, PluginRunTimings.milliseconds(since: start))
+                    case .preview(let plugin):
+                        let image = try await plugin.preview(input, context: context, progress: sink)
+                        try context.validate(image)
+                        try await context.waitForGPU()
+                        return .preview(image, input, context, PluginRunTimings.milliseconds(since: start))
+                    case .cpu:
+                        throw EditorMutationError.unavailable
+                    }
                 }
-            } else if let factory=registration.makeCPUPlugin {
-                let plugin=try factory(parameters)
+            case .cpu(let plugin):
                 guard plugin.descriptor.id == selectedID, (1...2).contains(plugin.descriptor.apiVersion) else { throw EditorMutationError.unavailable }
                 let started=ContinuousClock.now
                 let input: PluginInput, coverage: [UInt8]?
@@ -143,7 +188,7 @@ final class NativePluginController: ObservableObject {
                     let preview=try PluginPixelPreparation.previewImage(result,input:input,coverage:coverage)
                     return .cpu(result,preview,input,coverage,process,PluginRunTimings.milliseconds(since:previewStart))
                 }
-            } else { throw EditorMutationError.unavailable }
+            }
             isRunning=true; worker=task
             observer=Task { [weak self] in
                 do {
@@ -151,6 +196,11 @@ final class NativePluginController: ObservableObject {
                     guard let self, self.generation == token, let session=self.session else { return }
                     try Task.checkCancellation()
                     switch computed {
+                    case .preview(let image, let input, let context, let milliseconds):
+                        try session.validateGPUPluginSource(input.source, target: input.target)
+                        self.outputGPUPreview = image
+                        self.timings.processingMilliseconds = milliseconds
+                        self.gpuCounters = context.counters
                     case .gpu(let result,let input,let context,let milliseconds):
                         let started=ContinuousClock.now
                         let ready=try await session.prepareGPUPluginResult(result,input:input,context:context)

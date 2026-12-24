@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import MangarPluginSDK
+import MangarPluginUI
 
 struct NativePluginPanel: View {
     @ObservedObject var controller: NativePluginController
@@ -20,10 +21,12 @@ struct NativePluginPanel: View {
                             ForEach(controller.registrations) { entry in Text(entry.title()).tag(entry.id) }
                         }
                         .disabled(controller.isRunning)
-                        controller.registration.settings(Binding(get:{ controller.parameters },
-                                                                 set:{ controller.updateParameters($0) }))
+                        controller.settingsView()
+                            .id(controller.selectedID)
                             .disabled(controller.isCommitting)
-                        Text(L10n.text("plugin.scope")).font(.caption).foregroundStyle(.secondary)
+                        if let scope = controller.registration.scope {
+                            Text(scope()).font(.caption).foregroundStyle(.secondary)
+                        }
                         HStack {
                             preview(controller.inputPreview,gpu:controller.inputGPUPreview,title:L10n.text("plugin.before"))
                             preview(controller.outputPreview,gpu:controller.outputGPUPreview,title:L10n.text("plugin.after"))
@@ -35,7 +38,10 @@ struct NativePluginPanel: View {
                         }
                         if let error = controller.error { Text(error).font(.caption).foregroundStyle(.orange) }
                         HStack {
-                            Button(L10n.text("plugin.run")) { controller.run() }.disabled(controller.isRunning)
+                            if controller.registration.hasDedicatedPreview {
+                                Button(L10n.text("plugin.run")) { controller.runPreview() }.disabled(controller.isRunning)
+                            }
+                            Button(controller.registration.runPolicy == .manual || controller.registration.hasDedicatedPreview ? L10n.text("plugin.generate") : L10n.text("plugin.run")) { controller.run() }.disabled(controller.isRunning)
                             Spacer()
                             if controller.isRunning { Button(L10n.text("plugin.cancel")) { controller.cancel() } }
                             Button(L10n.text("plugin.accept")) { controller.accept() }.disabled(!controller.canAccept)

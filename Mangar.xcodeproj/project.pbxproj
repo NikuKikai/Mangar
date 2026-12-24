@@ -10,6 +10,8 @@
 		B10000000000000000000001 /* MangarPluginSDK in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000003 /* MangarPluginSDK */; };
 		B10000000000000000000002 /* GrayscalePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000004 /* GrayscalePlugin */; };
 		C10000000000000000000001 /* Tests/PluginHost/PluginHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */; };
+		B10000000000000000000006 /* MangarPluginUI in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000008 /* MangarPluginUI */; };
+		B10000000000000000000007 /* GrayscalePluginUI in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000009 /* GrayscalePluginUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,6 +46,8 @@
 			files = (
 				B10000000000000000000001 /* MangarPluginSDK in Frameworks */,
 				B10000000000000000000002 /* GrayscalePlugin in Frameworks */,
+				B10000000000000000000007 /* GrayscalePluginUI in Frameworks */,
+				B10000000000000000000006 /* MangarPluginUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -91,6 +95,8 @@
 			packageProductDependencies = (
 				B10000000000000000000003 /* MangarPluginSDK */,
 				B10000000000000000000004 /* GrayscalePlugin */,
+				B10000000000000000000009 /* GrayscalePluginUI */,
+				B10000000000000000000008 /* MangarPluginUI */,
 			);
 			productName = Mangar;
 			productReference = 147577DC3070DA9800A2CE7E /* Mangar.app */;
@@ -482,6 +488,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */;
 			productName = GrayscalePlugin;
+		};
+		B10000000000000000000008 /* MangarPluginUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */;
+			productName = MangarPluginUI;
+		};
+		B10000000000000000000009 /* GrayscalePluginUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B10000000000000000000005 /* XCLocalSwiftPackageReference "Packages/MangarPluginKit" */;
+			productName = GrayscalePluginUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

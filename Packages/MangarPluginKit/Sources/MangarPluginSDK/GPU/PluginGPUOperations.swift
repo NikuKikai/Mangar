@@ -12,6 +12,12 @@ kernel void clearImage(texture2d<float,access::write> out [[texture(0)]], consta
                        uint2 p [[thread_position_in_grid]]) {
     if(p.x<out.get_width() && p.y<out.get_height()) out.write(float4(value),p);
 }
+struct ClearRegion { int2 origin; int2 minimum; int2 maximum; float value; };
+kernel void clearImageRegion(texture2d<float,access::write> out [[texture(0)]],
+                             constant ClearRegion &u [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+    int2 world=int2(p)+u.origin;
+    out.write(float4(all(world>=u.minimum) && all(world<u.maximum) ? u.value : 0.0),p);
+}
 // mapping: source tile origin, requested origin, dispatch destination offset,
 // image extent, edge mode. All arithmetic stays tile/region local.
 struct Gather { int2 tile; int2 request; int2 destination; int2 minimum; int2 maximum; uint clampEdge; };
@@ -106,6 +112,13 @@ private struct GatherUniforms {
     var minimum: SIMD2<Int32>
     var maximum: SIMD2<Int32>
     var clampEdge: UInt32
+}
+
+private struct ClearRegionUniforms {
+    var origin: SIMD2<Int32>
+    var minimum: SIMD2<Int32>
+    var maximum: SIMD2<Int32>
+    var value: Float
 }
 private struct SealUniforms {
     var tile: SIMD2<Int32>
@@ -237,17 +250,26 @@ extension PluginGPUContext {
                            edge: PluginEdgeMode = .transparent) async throws -> PluginGPUReadTexture {
         try validate(image)
         let (target,lease)=try texture(width:region.width,height:region.height,format:image.format)
-        let clear=try pipeline(source:utilitySource(device:device),function:"clearImage")
+        let needsTransparentBorder = edge == .transparent && image.defaultValue != 0 && image.region.intersection(region) != region
+        let clear=try pipeline(source:utilitySource(device:device),function:needsTransparentBorder ? "clearImageRegion":"clearImage")
         let gather=try pipeline(source:utilitySource(device:device),function:"gatherImage")
+        let sources = try regionSources(image, region: region, edge: edge)
         try await submit(label:"Plugin region and halo") { command in
             guard let encoder=command.makeComputeCommandEncoder() else { throw PluginGPUError.allocationFailed }
             encoder.setComputePipelineState(clear); encoder.setTexture(target,index:0)
-            var value=image.defaultValue
-            encoder.setBytes(&value,length:4,index:0)
+            if needsTransparentBorder {
+                var border = ClearRegionUniforms(origin:SIMD2(Int32(region.x),Int32(region.y)),
+                    minimum:SIMD2(Int32(image.region.x),Int32(image.region.y)),
+                    maximum:SIMD2(Int32(image.region.maxX),Int32(image.region.maxY)),value:image.defaultValue)
+                encoder.setBytes(&border,length:MemoryLayout<ClearRegionUniforms>.stride,index:0)
+            } else {
+                var value=image.defaultValue
+                encoder.setBytes(&value,length:4,index:0)
+            }
             encoder.dispatchThreads(MTLSize(width:region.width,height:region.height,depth:1),threadsPerThreadgroup:MTLSize(width:16,height:16,depth:1))
             encoder.memoryBarrier(scope:.textures)
             encoder.setComputePipelineState(gather)
-            for (coordinate,source) in image.storage {
+            for (coordinate,source) in sources {
                 guard let visible=coordinate.region.intersection(image.region) else { continue }
                 var x0=visible.x, y0=visible.y, x1=visible.maxX, y1=visible.maxY
                 if edge == .clamp {
@@ -256,17 +278,44 @@ extension PluginGPUContext {
                     if x1 == image.region.maxX { x1=max(x1,region.maxX) }
                     if y1 == image.region.maxY { y1=max(y1,region.maxY) }
                 }
-                guard let draw=try PluginRegion(x:x0,y:y0,width:x1-x0,height:y1-y0).intersection(region) else { continue }
+                x0=max(x0,region.x); y0=max(y0,region.y)
+                x1=min(x1,region.maxX); y1=min(y1,region.maxY)
+                guard x1>x0, y1>y0 else { continue }
                 var uniforms=GatherUniforms(tile:SIMD2(Int32(coordinate.x*256),Int32(coordinate.y*256)),
-                    request:SIMD2(Int32(region.x),Int32(region.y)),destination:SIMD2(Int32(draw.x-region.x),Int32(draw.y-region.y)),
+                    request:SIMD2(Int32(region.x),Int32(region.y)),destination:SIMD2(Int32(x0-region.x),Int32(y0-region.y)),
                     minimum:SIMD2(Int32(image.region.x),Int32(image.region.y)),maximum:SIMD2(Int32(image.region.maxX),Int32(image.region.maxY)),clampEdge:edge == .clamp ? 1:0)
                 encoder.setTexture(source,index:0); encoder.setTexture(target,index:1)
                 encoder.setBytes(&uniforms,length:MemoryLayout<GatherUniforms>.stride,index:0)
-                encoder.dispatchThreads(MTLSize(width:draw.width,height:draw.height,depth:1),threadsPerThreadgroup:MTLSize(width:16,height:16,depth:1))
+                encoder.dispatchThreads(MTLSize(width:x1-x0,height:y1-y0,depth:1),threadsPerThreadgroup:MTLSize(width:16,height:16,depth:1))
             }
             encoder.endEncoding()
         }
         return PluginGPUReadTexture(texture:target,region:region,owners:[image,lease])
+    }
+
+    private func regionSources(_ image: PluginGPUImage, region: PluginRegion,
+                               edge: PluginEdgeMode) throws -> [PluginTileCoordinate: MTLTexture] {
+        let sampled: PluginRegion
+        switch edge {
+        case .transparent:
+            guard let overlap = image.region.intersection(region) else { return [:] }
+            sampled = overlap
+        case .clamp:
+            // A request entirely outside the image still reads its nearest edge tile.
+            let x0 = min(max(region.x, image.region.x), image.region.maxX - 1)
+            let x1 = min(max(region.maxX - 1, image.region.x), image.region.maxX - 1)
+            let y0 = min(max(region.y, image.region.y), image.region.maxY - 1)
+            let y1 = min(max(region.maxY - 1, image.region.y), image.region.maxY - 1)
+            sampled = try PluginRegion(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)
+        }
+        // Iterate the populated tiles for a wide or sparse region. Otherwise use
+        // direct lookups so a small halo request need not scan the entire image.
+        guard let coordinates = try? sampled.tileCoordinates(maximumCount: image.storage.count) else {
+            return image.storage
+        }
+        var result: [PluginTileCoordinate: MTLTexture] = [:]
+        for coordinate in coordinates { result[coordinate] = image.storage[coordinate] }
+        return result
     }
 
     func measureAndSeal(_ textures: [PluginTileCoordinate:MTLTexture], region: PluginRegion,
@@ -308,10 +357,13 @@ extension PluginGPUContext {
 
     /// Only this explicit API reads image pixels back to CPU (for services,
     /// codecs or CPU-only libraries). It is never used by GPU preview/commit.
-    public func exportCPU(_ image: PluginGPUImage, region: PluginRegion) async throws -> PluginCPUBuffer {
-        let read=try await readRegion(image,region:region)
+    public func exportCPU(_ image: PluginGPUImage, region requested: PluginRegion? = nil,
+                          edge: PluginEdgeMode = .transparent) async throws -> PluginCPUBuffer {
+        try validate(image)
+        let region = requested ?? image.region
         let rowBytes=region.width*image.format.bytesPerPixel
         guard rowBytes <= PluginImage.maximumByteCount/region.height else { throw PluginError.imageTooLarge }
+        let read=try await readRegion(image,region:region,edge:edge)
         var data=Data(count:rowBytes*region.height)
         data.withUnsafeMutableBytes { raw in
             read.texture.getBytes(raw.baseAddress!,bytesPerRow:rowBytes,from:MTLRegionMake2D(0,0,region.width,region.height),mipmapLevel:0)
@@ -329,7 +381,7 @@ extension PluginGPUContext {
             buffer.bytes.withUnsafeBytes { raw in
                 let offset=((rect.y-buffer.region.y)*buffer.region.width+rect.x-buffer.region.x)*bytesPerPixel
                 target.replace(region:MTLRegionMake2D(rect.x-coordinate.x*256,rect.y-coordinate.y*256,rect.width,rect.height),mipmapLevel:0,
-                    withBytes:raw.baseAddress!.advanced(by:offset),bytesPerRow:buffer.region.width*bytesPerPixel)
+                    withBytes:raw.baseAddress!.advanced(by:offset),bytesPerRow:buffer.bytesPerRow)
             }
         }
         budget.upload(buffer.bytes.count)

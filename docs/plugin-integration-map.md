@@ -1,0 +1,30 @@
+# Mangar Plugin Integration Map
+
+Use this guide when implementing or reviewing a partner plugin. The integration contract is the public Swift API in the `MangarPluginSDK` product of `Packages/MangarPluginKit`. GPU plugins conform to `NativeGPUImagePlugin`, and the current host checks for `PluginDescriptor.apiVersion == 2`. Use the separate `MangarPluginUI` product for settings and execution policies. Link the partner Swift Package into the app and add its contribution to the host registry. Check the public declarations at the host revision shared by both teams.
+
+| Task | Start here | Contract |
+| --- | --- | --- |
+| Implement an algorithm | [GPU types and protocol](../Packages/MangarPluginKit/Sources/MangarPluginSDK/GPU/GPUPluginTypes.swift), [grayscale example](../Packages/MangarPluginKit/Sources/GrayscalePlugin/GrayscalePlugin.swift) | Implement `process` and return a `PluginGPUResult`. Depend on the SDK from the algorithm module. |
+| Read inputs and run GPU work | [GPU context](../Packages/MangarPluginKit/Sources/MangarPluginSDK/GPU/PluginGPUContext.swift), [texture operations](../Packages/MangarPluginKit/Sources/MangarPluginSDK/GPU/PluginGPUOperations.swift) | Use page and layer bounds to choose a region. Request raw layer pixels, R8 masks, frozen selections, or a page composite. |
+| Register settings and execution policy | [Public contribution](../Packages/MangarPluginKit/Sources/MangarPluginUI/NativePluginContribution.swift), [grayscale UI contribution](../Packages/MangarPluginKit/Sources/GrayscalePluginUI/GrayscaleContribution.swift), [host registry](../Mangar/Plugins/NativePluginRegistry.swift) | Expose a `NativePluginContribution` with typed `Equatable & Sendable` settings, a SwiftUI binding, and a factory. The host snapshots the configuration at execution. Manual execution is the default. |
+| Extend document editing | [Proposal adapter](../Mangar/Plugins/GPUPluginHost.swift), [mutation validation](../Mangar/Editor/EditorMutationService.swift), [session](../Mangar/Editor/EditorSession.swift) | The host validates and publishes one transaction. Existing operations include creating folders or raster layers, regional content or mask writes, renaming, visibility, opacity, and deletion. |
+| Trace texture ownership and history | [Renderer](../Mangar/Rendering/MetalCanvasRenderer.swift), [tile versions](../Mangar/Editor/GPUHistory.swift), [design decision](adr/0022-gpu-plugin-resources-and-history.md) | The host lends read-only input textures and uses immutable output versions for Undo and Redo. |
+
+## Implementation notes
+
+1. Request the surfaces the task uses. Layer pixels use signed local coordinates. A composite uses page coordinates and the export view. Color is premultiplied sRGB RGBA8 and coverage is R8. `input.pageBounds` provides the finite canvas extent. `context.layerBounds(id:target:)` reads the bounds of stored non-default pixels without loading archived textures. On an open-ended page, pick a finite region from the layer bounds, selection, or plugin settings.
+2. Treat borrowed textures as read-only. Use `makeOutput`, `tile`, and `finish` to build and seal output. The context owns the queue and submission. Adapt external framework textures with `importTexture` or use `exportCPU` and `uploadCPU` at the CPU boundary. Region reads support transparent padding or clamping. Inside the surface, implicit mask tiles keep their default coverage. The result can declare its own valid origin and dimensions.
+3. Return the original `input.source` with the proposed edits. The host validates the current document revision, permissions, and selection, then commits after acceptance. Cooperate with cancellation. Service-backed algorithms use the same processing interface, with network calls and service state owned by the plugin.
+4. For a manual plugin, opening or selecting the plugin and changing settings never starts processing. Changes invalidate pending output, and **Generate** starts a fresh task. An automatic plugin starts on open or selection and refreshes on a debounced settings change. If the contribution supplies `makePreview`, these automatic runs call `NativeGPUPreviewPlugin` and display only an image. **Generate** runs the separate generation factory, and only its result can be accepted. For a lightweight local filter with no separate preview stage, automatic mode computes the reusable result directly. Configuration values are held by the host for the active panel selection. The plugin can own persistence when needed.
+
+## Keep changes compatible
+
+- Keep model and service logic independent of the host. Limit SDK types to the adapter that requests inputs and produces edits. Treat host rendering, cache, storage, and history types as implementation details.
+- Prefer additive interfaces with defaults that preserve existing behavior. Check partner switches when adding Swift enum cases. When an existing type or semantic contract must change, verify the host and partner revisions together and provide a compatibility adapter where practical.
+- Use the first real workflow to define candidate selection, model texture conversion, or remote task reporting. These can build on the existing image and transaction contracts. The current panel displays one output surface and the current API version check does not establish binary toolchain compatibility.
+
+## Verify an integration
+
+- [SDK tests](../Packages/MangarPluginKit/Tests/GrayscalePluginTests/GPUInterfaceTests.swift) show cross-tile neighborhood work and multi-input algorithms using public APIs.
+- [Host tests](../Tests/PluginHost/PluginHostTests.swift) cover manual execution with typed settings, dedicated preview isolated from generation, automatic grayscale preview, cancellation, regional writes, Undo and Redo, and save and reopen.
+- [Build and test commands](native-plugin-execution-plan.md#验证命令) run the Swift package and iPad simulator suites. Measure real model or service integration on the target iPad, including data conversions, memory, latency, and cancellation.

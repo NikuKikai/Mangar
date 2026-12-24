@@ -2,6 +2,8 @@ import XCTest
 import Foundation
 import MangarPluginSDK
 import GrayscalePlugin
+import GrayscalePluginUI
+@_spi(Host) import MangarPluginUI
 import SwiftUI
 import UIKit
 import Metal
@@ -63,6 +65,77 @@ final class PluginHostTests: XCTestCase {
         }
         XCTAssertFalse(controller.isRunning)
         XCTAssertNil(controller.error)
+    }
+
+    func testDisjointPluginRegionsProjectTheSameOffsetIndependently() async throws {
+        let projector = try LayerSelectionProjection(device: XCTUnwrap(MTLCreateSystemDefaultDevice()))
+        let first = SelectionTileKey(x: 0, y: 0), second = SelectionTileKey(x: 3, y: 0)
+        let snapshot = SelectionSnapshot(defaultCoverage: 0, tiles: [:], tileBounds: [:], bounds: .null,
+                                         outlineKeys: [], fullKeys: [first, second])
+        let offset = CGPoint(x: 8, y: 0)
+        let initial = try XCTUnwrap(projector.project(snapshot, offset: offset, only: [first]))
+        XCTAssertNotNil(initial.tiles[first])
+        XCTAssertNil(initial.tiles[second])
+        let next = try XCTUnwrap(projector.project(snapshot, offset: offset, only: [second]))
+        XCTAssertNotNil(next.tiles[second])
+        let full = try XCTUnwrap(projector.project(snapshot, offset: offset))
+        XCTAssertNotNil(full.tiles[first])
+        XCTAssertNotNil(full.tiles[second])
+    }
+
+    func testSmallGPUCropFindsSignedTilesAndClampsOutsideTheImage() async throws {
+        let context = try PluginGPUContext(device: XCTUnwrap(MTLCreateSystemDefaultDevice()))
+        let region = try PluginRegion(x: -257, y: -1, width: 514, height: 1)
+        var rgba = Array(repeating: UInt8(255), count: region.width * 4)
+        rgba[0] = 17
+        rgba[4] = 42
+        let image = try await context.uploadCPU(PluginCPUBuffer(region: region, format: .rgba8PremultipliedSRGB,
+                                                               bytes: Data(rgba)))
+        let acrossBoundary = try PluginRegion(x: -257, y: -1, width: 2, height: 1)
+        let crop = try await context.exportCPU(image, region: acrossBoundary)
+        XCTAssertEqual(Array(crop.bytes), [17, 255, 255, 255, 42, 255, 255, 255])
+        let outside = try PluginRegion(x: -500, y: -8, width: 1, height: 1)
+        let transparent = try await context.exportCPU(image, region: outside)
+        XCTAssertEqual(Array(transparent.bytes), [0, 0, 0, 0])
+        let clamped = try await context.exportCPU(image, region: outside, edge: .clamp)
+        XCTAssertEqual(Array(clamped.bytes), [17, 255, 255, 255])
+    }
+
+    func testLayerBoundsAndCPUResizeUseGenericPluginTransaction() async throws {
+        let session = try session(negative:true)
+        let (input, context) = try session.prepareGPUPluginInvocation()
+        XCTAssertNil(input.pageBounds)
+        let extent = try await context.layerBounds(id:input.source.layerID)
+        let region = try XCTUnwrap(extent)
+        XCTAssertEqual(region, try PluginRegion(x:-1,y:0,width:1,height:1))
+        XCTAssertEqual(context.counters.storageUploadBytes,0,"Reading bounds must not hydrate archived input pixels")
+        XCTAssertEqual(context.counters.pixelReadbackBytes,0)
+
+        let source = try await context.requestImage(.layer(id:input.source.layerID,target:.content,region:region))
+        let pixels = try await context.exportCPU(source)
+        XCTAssertEqual(pixels.bytes,Data([255,0,0,255]))
+        let resizedRegion = try PluginRegion(x:region.x,y:region.y,width:2,height:1)
+        var doubled = pixels.bytes
+        doubled.append(pixels.bytes)
+        let resized = try await context.uploadCPU(PluginCPUBuffer(region:resizedRegion,format:pixels.format,bytes:doubled))
+        let id = UUID()
+        let result = PluginGPUResult(source:input.source,label:"Resize",edits:[
+            .createRasterLayer(id:id,properties:PluginNewLayerProperties(name:"Resize"),image:resized)
+        ])
+        let prepared = try await session.prepareGPUPluginResult(result,input:input,context:context)
+        let preview = try XCTUnwrap(prepared.preview)
+        XCTAssertEqual(preview.region,resizedRegion)
+        XCTAssertTrue(try session.commitGPUPluginResult(prepared,input:input))
+        XCTAssertTrue(session.page.layers.contains { $0.id == id })
+        session.undo()
+        XCTAssertFalse(session.page.layers.contains { $0.id == id })
+
+        let bounded = try self.session()
+        bounded.addLayer()
+        let (blank, blankContext) = try bounded.prepareGPUPluginInvocation()
+        XCTAssertEqual(blank.pageBounds,try PluginRegion(x:0,y:0,width:32,height:32))
+        let emptyExtent = try await blankContext.layerBounds(id:blank.source.layerID)
+        XCTAssertNil(emptyExtent)
     }
 
     func testGPUCommitPromotesTexturesAndArchivedHistoryRestoresExactPixels() async throws {
@@ -260,10 +333,10 @@ final class PluginHostTests: XCTestCase {
         controller.present()
         try await waitForPreview(controller)
         let input = try XCTUnwrap(controller.inputGPUPreview)
-        controller.updateParameters(["strength":0.2])
+        controller.configurationBinding(for:controller.selectedID,defaults:PluginConfiguration(GrayscalePluginSettings())).wrappedValue = PluginConfiguration(GrayscalePluginSettings(strength:0.2))
         XCTAssertFalse(controller.canAccept)
         XCTAssertTrue(controller.inputGPUPreview === input)
-        controller.updateParameters(["strength":0])
+        controller.configurationBinding(for:controller.selectedID,defaults:PluginConfiguration(GrayscalePluginSettings())).wrappedValue = PluginConfiguration(GrayscalePluginSettings(strength:0))
         try await waitForPreview(controller)
         let result=try await inspectGPUImage(XCTUnwrap(controller.outputGPUPreview))
         let original=try await inspectGPUImage(input)
@@ -278,7 +351,7 @@ final class PluginHostTests: XCTestCase {
         let controller = session.plugins
         controller.present()
         try await waitForPreview(controller)
-        controller.updateParameters(["strength":0.5])
+        controller.configurationBinding(for:controller.selectedID,defaults:PluginConfiguration(GrayscalePluginSettings())).wrappedValue = PluginConfiguration(GrayscalePluginSettings(strength:0.5))
         controller.close()
         try await Task.sleep(for:.milliseconds(350))
         XCTAssertFalse(controller.isRunning)
@@ -296,7 +369,7 @@ final class PluginHostTests: XCTestCase {
         XCTAssertFalse(controller.timings.inputWasCached)
         session.beginStroke(at:CGPoint(x:16,y:16),pressure:1,timestamp:0,altitude:.pi/2,azimuth:0)
         session.endStroke()
-        controller.updateParameters(["strength":0.5])
+        controller.configurationBinding(for:controller.selectedID,defaults:PluginConfiguration(GrayscalePluginSettings())).wrappedValue = PluginConfiguration(GrayscalePluginSettings(strength:0.5))
         try await waitForPreview(controller)
         XCTAssertFalse(controller.timings.inputWasCached)
         XCTAssertGreaterThan(try XCTUnwrap(controller.inputGPUPreview).region.width,1)
@@ -441,10 +514,11 @@ final class PluginHostTests: XCTestCase {
     func testControllerDropsLateResultAfterCancellation() async throws {
         let session = try session()
         let gate = PluginTestGate()
-        let registration = NativePluginRegistration(id:"test.delayed",title:{ "Test" },defaults:[:],
+        let registration = NativePluginContribution(id:"test.delayed",title:{ "Test" },defaults:false,
             settings:{ _ in AnyView(EmptyView()) },makePlugin:{ _ in DelayedPlugin(gate:gate) })
         let controller = NativePluginController(session:session,registrations:[registration])
         controller.present()
+        controller.run()
         await gate.waitUntilStarted()
         controller.close()
         await gate.release()
@@ -455,12 +529,99 @@ final class PluginHostTests: XCTestCase {
         XCTAssertFalse(session.canUndo)
     }
 
+    func testManualPluginOnlyRunsOnRequestWithLatestTypedConfiguration() async throws {
+        let session = try session()
+        let id = "test.manual"
+        var invocations: [ManualPluginSettings] = []
+        let defaults = ManualPluginSettings(prompt: "Initial", seed: 0)
+        let registration = NativePluginContribution(
+            id: id, title: { "Manual" }, defaults: defaults,
+            settings: { _ in AnyView(EmptyView()) },
+            makeGPUPlugin: { configuration in
+                invocations.append(configuration)
+                return ManualTestPlugin(settings: configuration)
+            }
+        )
+        let controller = NativePluginController(session: session, registrations: [registration])
+        controller.present()
+        XCTAssertFalse(controller.isRunning)
+
+        let binding = controller.configurationBinding(for: id, defaults: PluginConfiguration(defaults))
+        let settings = ManualPluginSettings(prompt: "Ink wash", seed: 42)
+        binding.wrappedValue = PluginConfiguration(settings)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(invocations.isEmpty)
+        XCTAssertFalse(controller.canAccept)
+
+        controller.run()
+        controller.run()
+        try await waitForPreview(controller)
+        XCTAssertEqual(invocations, [settings])
+        controller.accept()
+        XCTAssertEqual(session.page.layers.last?.name, "Ink wash 42")
+
+        controller.present()
+        XCTAssertFalse(controller.isRunning)
+        XCTAssertEqual(invocations, [settings])
+    }
+
+    func testAutomaticDedicatedPreviewCannotRunOrCommitGeneration() async throws {
+        let session = try session()
+        let id = "test.manual"
+        var previewCalls: [ManualPluginSettings] = []
+        var generationCalls: [ManualPluginSettings] = []
+        let defaults = ManualPluginSettings(prompt: "Initial", seed: 0)
+        let contribution = NativePluginContribution(
+            id: id, title: { "Separated stages" }, runPolicy: .automaticPreview,
+            defaults: defaults, settings: { _ in AnyView(EmptyView()) },
+            makePreview: { settings in
+                previewCalls.append(settings)
+                return InspectSourcePreview()
+            },
+            makeGPUPlugin: { settings in
+                generationCalls.append(settings)
+                return ManualTestPlugin(settings: settings)
+            }
+        )
+        let controller = NativePluginController(session: session, registrations: [contribution])
+        controller.present()
+
+        for _ in 0..<500 where controller.isRunning {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(controller.error)
+        XCTAssertNotNil(controller.outputGPUPreview)
+        XCTAssertEqual(previewCalls, [defaults])
+        XCTAssertTrue(generationCalls.isEmpty)
+        XCTAssertFalse(controller.canAccept)
+        controller.accept()
+        XCTAssertFalse(session.canUndo)
+
+        let updated = ManualPluginSettings(prompt: "Screen tone", seed: 5)
+        controller.configurationBinding(for: id, defaults: PluginConfiguration(defaults)).wrappedValue = PluginConfiguration(updated)
+        for _ in 0..<500 {
+            if previewCalls.count == 2, !controller.isRunning { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(previewCalls, [defaults, updated])
+        XCTAssertTrue(generationCalls.isEmpty)
+        XCTAssertFalse(controller.canAccept)
+        controller.run()
+        try await waitForPreview(controller)
+        XCTAssertEqual(generationCalls, [updated])
+        controller.accept()
+        XCTAssertEqual(session.page.layers.last?.name, "Screen tone 5")
+        session.undo()
+        XCTAssertNotEqual(session.page.layers.last?.name, "Screen tone 5")
+    }
+
     func testGPUControllerDropsLateResultAfterCancellation() async throws {
         let session=try session(), gate=PluginTestGate()
-        let registration=NativePluginRegistration(id:"test.gpu-delayed",title:{ "Test" },defaults:[:],
+        let registration=NativePluginContribution(id:"test.gpu-delayed",title:{ "Test" },defaults:false,
             settings:{ _ in AnyView(EmptyView()) },makeGPUPlugin:{ _ in DelayedGPUPlugin(gate:gate) })
         let controller=NativePluginController(session:session,registrations:[registration])
         controller.present()
+        controller.run()
         await gate.waitUntilStarted()
         controller.close()
         await gate.release()
@@ -594,7 +755,7 @@ final class PluginHostTests: XCTestCase {
         XCTAssertEqual(controller.gpuCounters.pixelUploadBytes,0)
         XCTAssertLessThan(initial.inputMilliseconds+initial.processingMilliseconds+initial.previewMilliseconds,2000)
         let warmStart = ContinuousClock.now
-        controller.updateParameters(["strength":0.8])
+        controller.configurationBinding(for:controller.selectedID,defaults:PluginConfiguration(GrayscalePluginSettings())).wrappedValue = PluginConfiguration(GrayscalePluginSettings(strength:0.8))
         try await waitForPreview(controller)
         let warm = controller.timings
         print("PLUGIN_PERF cached_4096 total_including_debounce_ms=\(PluginRunTimings.milliseconds(since:warmStart)) input_ms=\(warm.inputMilliseconds) gpu_ms=\(warm.processingMilliseconds) preview_ms=\(warm.previewMilliseconds)")
@@ -646,5 +807,31 @@ private struct DelayedGPUPlugin: NativeGPUImagePlugin {
     func process(_ input: PluginGPUInput,context: PluginGPUContext,progress: @escaping PluginProgress) async throws -> PluginGPUResult {
         await gate.pause() // Simulates a remote response that ignores cancellation.
         return PluginGPUResult(source:input.source,label:"Late",edits:[.layer(.renameLayer(id:input.source.layerID,name:"Late"))])
+    }
+}
+
+
+private nonisolated struct ManualPluginSettings: Equatable, Sendable {
+    let prompt: String
+    let seed: Int
+}
+
+private nonisolated struct ManualTestPlugin: NativeGPUImagePlugin {
+    let descriptor = PluginDescriptor(id: "test.manual", name: "Manual", version: "1", apiVersion: 2)
+    let settings: ManualPluginSettings
+
+    func process(_ input: PluginGPUInput, context: PluginGPUContext,
+                 progress: @escaping PluginProgress) async throws -> PluginGPUResult {
+        PluginGPUResult(source: input.source, label: "Manual", edits: [
+            .layer(.renameLayer(id: input.source.layerID, name: "\(settings.prompt) \(settings.seed)"))
+        ])
+    }
+}
+
+
+private nonisolated struct InspectSourcePreview: NativeGPUPreviewPlugin {
+    func preview(_ input: PluginGPUInput, context: PluginGPUContext,
+                 progress: @escaping PluginProgress) async throws -> PluginGPUImage {
+        try await context.requestImage(.layer(id: input.source.layerID, target: .content, region: nil))
     }
 }

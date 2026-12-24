@@ -16,11 +16,15 @@ func process(_ input: PluginGPUInput, context: PluginGPUContext,
 }
 ```
 
+需要向编辑器提供参数界面时，插件模块可以额外依赖 `MangarPluginUI`，导出 `NativePluginContribution`。宿主登记贡献即可。贡献包含自己的配置类型、SwiftUI 设置和生成工厂。可选 `NativeGPUPreviewPlugin` 阶段只返回 GPU 图像，正式生成才产生编辑提案。
+
+独立的 `GrayscalePluginUI` 模块展示了公开贡献接口的完整用法。
+
 真正的 compute 编码见 `Sources/GrayscalePlugin/GrayscalePlugin.swift`；跨图块 halo 和多输入算法见 `Tests/GrayscalePluginTests/GPUInterfaceTests.swift`。所有这些消费者使用同一公开接口。
 
 SDK 提供稀疏 GPU 图块、区域与 halo、R8 蒙版、真实合成请求、资源预算、取消、错误传播和批量文档提案。宿主负责选区、权限、来源校验、直接 Metal 预览、原子发布与 Undo/Redo。前台不要求像素导出或压缩，历史后台归档；未驻留输入仍需加载上传。
 
-`exportCPU` / `uploadCPU` 是显式网络或 CPU 适配边界。`NativeCPUImagePlugin`（旧名称 `NativeImagePlugin`）只用于明确选择的 CPU 路径。命令行 PNG 演示和比较基准使用这一适配，不代表编辑器 GPU 主路径。
+用 `input.pageBounds` 查询有限页面的范围，或用 `context.layerBounds(id:target:)` 读取图层局部坐标下的非默认像素边界，再请求需要的区域。`exportCPU` 和 `uploadCPU` 提供显式像素转换。CPU 导出支持指定处理区域与边缘采样模式，结果可以用自己的有效原点和尺寸重新导入。`NativeCPUImagePlugin`（旧名称 `NativeImagePlugin`）提供显式 CPU 适配，命令行 PNG 演示和比较基准使用这一入口。
 
 原生代码可信，输入纹理的只读及封存约定不是安全沙箱。框架的额外 GPU 分配应使用 `reserveExternalAllocation` 计入预算；全部任务遵守取消和 GPU 完成的所有权约定。
 

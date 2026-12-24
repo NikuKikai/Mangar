@@ -54,7 +54,12 @@ public enum PluginGPUFormat: String, Sendable {
     public var bytesPerPixel: Int { self == .coverage8 ? 1 : 4 }
 }
 public enum PluginPixelTarget: String, Sendable, Hashable { case content, mask }
-public enum PluginEdgeMode: Sendable { case transparent, clamp }
+public enum PluginEdgeMode: Sendable {
+    /// Pixels outside the image are zero. Missing tiles inside it keep the image's default value.
+    case transparent
+    /// Pixels outside the image sample its nearest edge pixel.
+    case clamp
+}
 public enum PluginPixelBlend: Sendable { case replace, sourceOver }
 
 public struct PluginGPULimits: Sendable {
@@ -174,12 +179,16 @@ public struct PluginGPUInput: Sendable {
     public let selectionBounds: PluginRegion?
     public let layerOffsets: [UUID:PluginPoint]
     public let parallaxUnitOffset: PluginPoint
+    /// Canvas bounds in page coordinates. Nil when either axis is open-ended.
+    public let pageBounds: PluginRegion?
     public init(source: PluginSource, target: PluginPixelTarget, layers: [PluginLayerDescriptor],
                 hasSelection: Bool = false, selectionBounds: PluginRegion? = nil,
-                layerOffsets: [UUID:PluginPoint] = [:],parallaxUnitOffset: PluginPoint = PluginPoint()) {
+                layerOffsets: [UUID:PluginPoint] = [:],parallaxUnitOffset: PluginPoint = PluginPoint(),
+                pageBounds: PluginRegion? = nil) {
         self.source=source; self.target=target; self.layers=layers
         self.hasSelection=hasSelection; self.selectionBounds=selectionBounds
         self.layerOffsets=layerOffsets; self.parallaxUnitOffset=parallaxUnitOffset
+        self.pageBounds=pageBounds
     }
 }
 
@@ -209,10 +218,19 @@ public struct PluginCPUBuffer: Sendable {
     public let region: PluginRegion
     public let format: PluginGPUFormat
     public let bytes: Data
+    /// Rows are tightly packed in the buffer's declared pixel format.
+    public var bytesPerRow: Int { region.width * format.bytesPerPixel }
     public init(region: PluginRegion, format: PluginGPUFormat, bytes: Data) throws {
         let (pixels,overflow)=region.width.multipliedReportingOverflow(by:region.height)
         guard !overflow, pixels <= PluginImage.maximumByteCount/format.bytesPerPixel,
               bytes.count == pixels*format.bytesPerPixel else { throw PluginError.imageTooLarge }
         self.region=region; self.format=format; self.bytes=bytes
     }
+}
+
+/// An optional lightweight stage. Its image is displayed for review and
+/// cannot produce document edits. Generation uses NativeGPUImagePlugin.
+public protocol NativeGPUPreviewPlugin: Sendable {
+    func preview(_ input: PluginGPUInput, context: PluginGPUContext,
+                 progress: @escaping PluginProgress) async throws -> PluginGPUImage
 }

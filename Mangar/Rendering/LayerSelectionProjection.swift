@@ -11,7 +11,7 @@ final class LayerSelectionProjection {
     private let pipeline:MTLComputePipelineState
     private let empty:MTLTexture
     private let full:MTLTexture
-    private var cached:(SelectionSnapshot,CGPoint,SelectionSnapshot)?
+    private var cached: (source: SelectionSnapshot, offset: CGPoint, keys: Set<SelectionTileKey>?, result: SelectionSnapshot)?
     private static let source="""
     #include <metal_stdlib>
     using namespace metal;
@@ -52,7 +52,10 @@ final class LayerSelectionProjection {
     }
     func project(_ snapshot:SelectionSnapshot?,offset:CGPoint,boundary:CanvasBoundary? = nil,only suppliedKeys:Set<SelectionTileKey>? = nil) -> SelectionSnapshot? {
         guard let snapshot,offset != .zero || boundary != nil else { return snapshot }
-        if boundary == nil,let cache=cached,cache.0.identity == snapshot.identity,cache.0.isInverted == snapshot.isInverted,cache.1 == offset { return cache.2 }
+        // A full projection can satisfy a partial request. Partial results cover only their own tile set.
+        if boundary == nil, let cache = cached, cache.source.identity == snapshot.identity,
+           cache.source.isInverted == snapshot.isInverted, cache.offset == offset,
+           cache.keys == nil || cache.keys == suppliedKeys { return cache.result }
         let source=snapshot.tiles
         let defaultCoverage:UInt8 = boundary == nil ? snapshot.defaultCoverage : 0
         var keys=suppliedKeys ?? Set<SelectionTileKey>()
@@ -103,7 +106,7 @@ final class LayerSelectionProjection {
             }
         }
         let result=SelectionSnapshot(defaultCoverage:defaultCoverage,tiles:tiles,tileBounds:bounds,bounds:.null,outlineKeys:[],fullKeys:fullKeys,zeroKeys:zeroKeys)
-        if boundary == nil { cached=(snapshot,offset,result) }
+        if boundary == nil { cached=(snapshot,offset,suppliedKeys,result) }
         return result
     }
 }

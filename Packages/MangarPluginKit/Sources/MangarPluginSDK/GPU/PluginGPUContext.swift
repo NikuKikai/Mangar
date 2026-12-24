@@ -79,12 +79,14 @@ private final class GPUKernelCache: @unchecked Sendable {
 /// cannot escape the synchronous encoding closure, or be committed by a plugin.
 public final class PluginGPUContext: @unchecked Sendable {
     public typealias ImageProvider = @Sendable (PluginGPUImageRequest,PluginGPUContext) async throws -> PluginGPUImage
+    public typealias LayerBoundsProvider = @Sendable (UUID, PluginPixelTarget, PluginGPUContext) async throws -> PluginRegion?
     public let device: MTLDevice
     public let limits: PluginGPULimits
     let id = UUID()
     let queue: MTLCommandQueue
     let budget: GPUBudget
     private let provider: ImageProvider?
+    private let layerBoundsProvider: LayerBoundsProvider?
     private let lock = NSLock()
     private var cancelled = false
     private var pending: [UUID:GPUCommandCompletion] = [:]
@@ -95,11 +97,13 @@ public final class PluginGPUContext: @unchecked Sendable {
     private var borrowedSources: [ObjectIdentifier:(MTLTexture,GPUAllocationLease)] = [:]
 
     public init(device: MTLDevice, commandQueue: MTLCommandQueue? = nil,
-                limits: PluginGPULimits = PluginGPULimits(), provider: ImageProvider? = nil) throws {
+                limits: PluginGPULimits = PluginGPULimits(), layerBoundsProvider: LayerBoundsProvider? = nil,
+                provider: ImageProvider? = nil) throws {
         guard let queue = commandQueue ?? device.makeCommandQueue(), queue.device.registryID == device.registryID else {
             throw PluginGPUError.allocationFailed
         }
         self.device=device; self.queue=queue; self.limits=limits; self.provider=provider
+        self.layerBoundsProvider=layerBoundsProvider
         self.budget=GPUBudget(maximum:limits.maximumBytes)
     }
     public var counters: PluginGPUCounters { budget.counters }
@@ -118,7 +122,8 @@ public final class PluginGPUContext: @unchecked Sendable {
     }
     /// Reuses immutable snapshots across parameter changes, not mutable work.
     public func fork() throws -> PluginGPUContext {
-        let context=try PluginGPUContext(device:device,commandQueue:queue,limits:limits,provider:provider)
+        let context=try PluginGPUContext(device:device,commandQueue:queue,limits:limits,
+                                         layerBoundsProvider:layerBoundsProvider,provider:provider)
         context.snapshots=lock.gpuLocked { snapshots }
         return context
     }
@@ -176,6 +181,16 @@ public final class PluginGPUContext: @unchecked Sendable {
         try await submit(label:"Freeze host GPU input") { _ in }
         lock.gpuLocked { snapshots[request]=result }
         return result
+    }
+
+    /// Bounding rectangle of stored pixels that differ from the surface default, in layer-local coordinates.
+    /// Nil indicates an empty surface. Older tiles without recorded bounds may contribute their full tile rectangle.
+    public func layerBounds(id: UUID, target: PluginPixelTarget = .content) async throws -> PluginRegion? {
+        try checkCancellation()
+        guard let layerBoundsProvider else { throw PluginGPUError.unavailableInput }
+        let bounds = try await layerBoundsProvider(id, target, self)
+        try checkCancellation()
+        return bounds
     }
     public func validate(_ image: PluginGPUImage) throws {
         try checkCancellation()

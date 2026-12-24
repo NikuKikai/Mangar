@@ -735,24 +735,38 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         onContentChanged?(); view?.setNeedsDisplay()
     }
 
-    func makePluginGPUContext(provider: @escaping PluginGPUContext.ImageProvider) throws -> PluginGPUContext {
-        try PluginGPUContext(device:device,commandQueue:queue,provider:provider)
+    func makePluginGPUContext(layerBoundsProvider: @escaping PluginGPUContext.LayerBoundsProvider,
+                              provider: @escaping PluginGPUContext.ImageProvider) throws -> PluginGPUContext {
+        try PluginGPUContext(device:device,commandQueue:queue,layerBoundsProvider:layerBoundsProvider,provider:provider)
+    }
+
+    private func validatePluginLayer(id: UUID, target: LayerEditTarget) throws {
+        guard let layer=page.layers.first(where: { $0.id == id }), target == .mask ? layer.hasMask:layer.kind == .paint else {
+            throw EditorMutationError.invalidOperation
+        }
+    }
+
+    // Read the same bounds index as the texture path without loading archived pixels.
+    func pluginGPULayerBounds(id: UUID, target: LayerEditTarget, context: PluginGPUContext) async throws -> PluginRegion? {
+        try await context.submit(label:"Freeze layer bounds") { _ in }
+        try validatePluginLayer(id:id,target:target)
+        resolveTileContentBounds()
+        var extent = CGRect.null
+        for key in tileKeys where key.layerID == id && key.target == target {
+            extent = extent.union(tileContentBounds[key] ?? CGRect(x:key.x*256,y:key.y*256,width:256,height:256))
+        }
+        guard !extent.isNull, !extent.isEmpty else { return nil }
+        return try PluginRegion(x:Int(extent.minX),y:Int(extent.minY),width:Int(extent.width),height:Int(extent.height))
     }
 
     /// Raw source tiles are pinned by immutable image handles; editing uses COW.
     func pluginGPULayer(id: UUID, target: LayerEditTarget, region requested: PluginRegion?,
                         context: PluginGPUContext) async throws -> PluginGPUImage {
         try await context.submit(label:"Freeze layer pixels and bounds") { _ in }
-        guard let layer=page.layers.first(where: { $0.id == id }), target == .mask ? layer.hasMask:layer.kind == .paint else {
-            throw EditorMutationError.invalidOperation
-        }
+        try validatePluginLayer(id:id,target:target)
         resolveTileContentBounds()
-        let keys=Set(tileKeys.filter { $0.layerID == id && $0.target == target })
-        // Filter explicitly rather than gathering into a contiguous image.
-        let selected=Set(keys.filter { key in
-            guard let requested else { return true }
-            return CGRect(x:requested.x,y:requested.y,width:requested.width,height:requested.height).intersects(CGRect(x:key.x*256,y:key.y*256,width:256,height:256))
-        })
+        let keys = requested.map { logicalIndex.query($0.cgRect) } ?? tileKeys
+        let selected = keys.filter { $0.layerID == id && $0.target == target }
         guard selected.count <= context.limits.maximumBytes/(256*256*target.bytesPerPixel) else { throw EditorMutationError.budgetExceeded }
         let hydrated=selected.filter { tiles[$0] == nil && gpuVersions[$0]?.resident == nil }.count
         ensureResident(selected)

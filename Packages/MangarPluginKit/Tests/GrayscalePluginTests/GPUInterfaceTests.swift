@@ -101,6 +101,25 @@ final class GPUInterfaceTests: XCTestCase {
         XCTAssertEqual(Array(output.bytes.prefix(12)),[0,0,0,0,0,255,0,255,0,0,0,0])
     }
 
+    func testCPUExportSeparatesImplicitCoverageFromTheImageBorder() async throws {
+        let context = try PluginGPUContext(device:XCTUnwrap(MTLCreateSystemDefaultDevice()))
+        let region = try PluginRegion(x:-1,y:0,width:2,height:1)
+        let builder = try context.makeOutput(region:region,format:.coverage8,defaultValue:1)
+        let tile = try builder.tile(at:PluginTileCoordinate(x:-1,y:0))
+        var black: UInt8 = 0
+        tile.replace(region:MTLRegionMake2D(255,0,1,1),mipmapLevel:0,withBytes:&black,bytesPerRow:1)
+        let image = try await builder.finish()
+        let wholeImage = try await context.exportCPU(image)
+        XCTAssertEqual(wholeImage.bytesPerRow,2)
+        XCTAssertEqual(Array(wholeImage.bytes),[0,255])
+
+        let halo = try PluginRegion(x:-2,y:0,width:4,height:1)
+        let transparent = try await context.exportCPU(image,region:halo)
+        let clamped = try await context.exportCPU(image,region:halo,edge:.clamp)
+        XCTAssertEqual(Array(transparent.bytes),[0,0,255,0])
+        XCTAssertEqual(Array(clamped.bytes),[0,0,255,255])
+    }
+
     func testInvalidPremultiplicationIsRejectedAndEmptyOutputReleasesBudget() async throws {
         let device=try XCTUnwrap(MTLCreateSystemDefaultDevice())
         let context=try PluginGPUContext(device:device)

@@ -3,6 +3,8 @@
 - [项目概览](../README.md)
 - [功能说明](features.md)：当前功能、交互和限制。
 - [开发指南](development.md)：环境、构建、验证与代码结构。
+- [合作开发者指南](partner-developer-guide.md)：Mangar 的绘画工作流、插件交互和协作方式（[中文](partner-developer-guide.zh.md) / [日本語](partner-developer-guide.ja.md)）。
+- [插件架构与扩展索引](plugin-integration-map.md)：供合作开发者和 agent 定位公开接口、宿主边界与测试入口（英文）。
 - [原生插件执行流程与样例](native-plugin-execution-plan.md)：随 App 发布的通用 GPU 插件接口、图块事务与灰度处理样例。
 
 ## 架构决策记录

@@ -9,7 +9,6 @@ struct CanvasNavigationPanel: View {
         let _ = session.viewportRevision
         VStack(spacing:0) {
             HStack(spacing: CompactControlMetrics.buttonSpacing) {
-                Text(L10n.text("导航")).font(.system(size:11,weight:.semibold))
                 Text(verbatim:session.renderer.viewportZoomPercentage.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))+"%")
                     .font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -64,7 +63,7 @@ struct CanvasNavigationPanel: View {
                     let x=min(max(value.location.x,frame.minX),frame.maxX),y=min(max(value.location.y,frame.minY),frame.maxY)
                     session.renderer.centerViewport(on:CGPoint(x:bounds.minX+(x-frame.minX)/frame.width*bounds.width,y:bounds.minY+(y-frame.minY)/frame.height*bounds.height))
                 })
-            }.frame(height:132).padding(3)
+            }.frame(maxHeight: .infinity).padding(3)
         }
         .buttonStyle(ImmediateButtonStyle())
         .background(Color(red:0.15,green:0.16,blue:0.17))

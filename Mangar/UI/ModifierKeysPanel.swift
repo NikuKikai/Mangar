@@ -62,11 +62,6 @@ final class ModifierKeysPanelView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = ModifierPanelStyle.background
-        layer.cornerRadius = ModifierPanelMetrics.cornerRadius
-        layer.maskedCorners = [.layerMaxXMinYCorner]
-        layer.masksToBounds = true
-        layer.borderColor = ModifierPanelStyle.border.cgColor
-        layer.borderWidth = ModifierPanelStyle.borderWidth
         isMultipleTouchEnabled = true
         keys = ModifierPanelKey.allCases.map { key in
             let button = ModifierHoldButton(key)

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @main
 struct BrushEngineChecks {
     @MainActor static func main() async throws {
+        DockLayoutChecks.run()
         var modifierHolds = ModifierKeyHoldState()
         _ = modifierHolds.set(.commandOption, pressed: true)
         _ = modifierHolds.set(.option, pressed: true)

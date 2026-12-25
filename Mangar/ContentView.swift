@@ -302,19 +302,16 @@ private struct EditorWorkspace: View {
     @State private var bookPreview: BookPreviewController?
     @State private var spherePreview: SpherePreviewController?
     @State private var showPageModeMenu = false
+    @StateObject private var dockStore = WorkspaceDockStore()
 
     var body: some View {
         let _ = interfaceLanguage
         VStack(spacing: 0) {
             toolbar
             Rectangle().fill(Color.black.opacity(0.45)).frame(height: 1)
-            HStack(spacing: 0) {
-                toolRail
-                    .padding(.bottom, workspaceView == .canvas ? ModifierPanelMetrics.size : 0)
-                    .disabled(workspaceView == .pages)
-                    .frame(width: 40)
-                    .background(Color(red: 0.15, green: 0.16, blue: 0.17))
-                Rectangle().fill(Color.black.opacity(0.45)).frame(width: 1)
+            WorkspaceDockView(store: dockStore,
+                              excludedFloating: workspaceView == .canvas ? [] : [.modifierKeys],
+                              dockedDisabled: workspaceView == .pages) {
                 ZStack {
                     CanvasSurfaceRepresentable(session: session)
                         .allowsHitTesting(workspaceView == .canvas)
@@ -328,18 +325,15 @@ private struct EditorWorkspace: View {
                         }
                     }
                 }
-                Rectangle().fill(Color.black.opacity(0.45)).frame(width: 1)
-                VStack(spacing:0) {
-                    CanvasNavigationPanel(session:session)
-                    Rectangle().fill(Color.black.opacity(0.45)).frame(height:1)
+            } panelContent: { panel, _ in
+                switch panel {
+                case .tools:
+                    toolRail
+                case .navigator:
+                    CanvasNavigationPanel(session: session)
+                case .layers:
                     sidebar
-                }
-                    .disabled(workspaceView == .pages)
-                    .frame(width: 224)
-                    .background(Color(red: 0.15, green: 0.16, blue: 0.17))
-            }
-            .overlay(alignment: .bottomLeading) {
-                if workspaceView == .canvas {
+                case .modifierKeys:
                     ModifierKeysPanel(active: session.activeModifiers) { modifier, pressed in
                         session.setModifier(modifier, pressed: pressed)
                     }
@@ -709,6 +703,29 @@ private struct EditorWorkspace: View {
                 Label(L10n.text("导出当前页 PNG"), systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
             }
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                .padding(.vertical, 3)
+            ForEach(WorkspacePanelID.allCases.filter(\.policy.canClose), id: \.self) { panel in
+                Button {
+                    dockStore.toggleVisibility(panel)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: dockStore.layout.isVisible(panel) ? "checkmark" : "")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 14)
+                        Text(panel.title)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
+                }
+            }
+            Button {
+                showAppMenu = false
+                dockStore.reset()
+            } label: {
+                Label(L10n.text("dock.action.resetLayout"), systemImage: "rectangle.3.group")
+                    .frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
+            }
         }
         .font(.system(size: 12))
         .buttonStyle(ImmediateButtonStyle())
@@ -898,13 +915,6 @@ private struct EditorWorkspace: View {
 
     private var layerControls: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(L10n.text("图层"))
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer()
-            }
-            .padding(.leading, 2)
-            .frame(height: 22)
             HStack(spacing: 0) {
                 Button { session.addLayer() } label: {
                     layerActionIcon("plus.square")

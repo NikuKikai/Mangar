@@ -47,6 +47,10 @@ final class CanvasSurface: MTKView {
     private var pickingTouch: UITouch?
     private var brushSizeTouch: UITouch?
     private var brushSizeDrag: BrushSizeDrag?
+    private var freeTransformTouch: UITouch?
+    private var freeTransformHandle: FreeTransformHandle?
+    private var freeTransformStart: CGPoint = .zero
+    private var freeTransformInitial: FreeTransformState?
     private var fingerTouches: [UITouch] = []
     private var transformStart: TwoFingerTransform?
 
@@ -186,6 +190,27 @@ final class CanvasSurface: MTKView {
         super.touchesBegan(touches, with: event)
         trackHistoryTapBegan(touches)
         guard let session else { return }
+        if let transform = session.freeTransform {
+            if freeTransformTouch == nil, let pencil = touches.first(where: { $0.type == .pencil }) {
+                freeTransformTouch = pencil
+                let screenPt = pencil.preciseLocation(in: self)
+                let offset = session.renderer.layerOffset(transform.layerID)
+                freeTransformHandle = FreeTransformOverlay.hitTest(screenPt, state: transform,
+                                                                   geometry: session.renderer.viewportGeometry,
+                                                                   offset: offset)
+                let canvasPt = session.renderer.canvasPoint(from: screenPt)
+                freeTransformStart = CGPoint(x: canvasPt.x - offset.x, y: canvasPt.y - offset.y)
+                freeTransformInitial = transform
+                fingerTouches.removeAll(); transformStart = nil
+                hideBrushCursor()
+                return
+            }
+            for finger in touches where finger.type == .direct {
+                fingerTouches.append(finger)
+            }
+            if freeTransformTouch == nil { beginFingerTransform() }
+            return
+        }
         guard brushSizeTouch == nil else { return }
         let commandDown = session.activeModifiers.contains(.command)
             || event?.modifierFlags.contains(.command) == true
@@ -251,6 +276,26 @@ final class CanvasSurface: MTKView {
         super.touchesMoved(touches, with: event)
         trackHistoryTapMovement(touches)
         guard let session else { return }
+        if let freeTransformTouch {
+            if touches.contains(freeTransformTouch),
+               let handle = freeTransformHandle,
+               let initial = freeTransformInitial,
+               let currentTransform = session.freeTransform {
+                let offset = session.renderer.layerOffset(currentTransform.layerID)
+                let canvasPt = session.renderer.canvasPoint(from: freeTransformTouch.preciseLocation(in: self))
+                let localPt = CGPoint(x: canvasPt.x - offset.x, y: canvasPt.y - offset.y)
+                let shiftDown = session.activeModifiers.contains(.shift) || event?.modifierFlags.contains(.shift) == true
+                let optionDown = session.activeModifiers.contains(.option) || event?.modifierFlags.contains(.alternate) == true
+                let commandDown = session.activeModifiers.contains(.command) || event?.modifierFlags.contains(.command) == true
+                var next = initial
+                next.mode = currentTransform.mode
+                next.applyDrag(handle: handle, from: freeTransformStart, to: localPt,
+                               initial: initial, preserveAspect: shiftDown,
+                               fromCenter: optionDown, temporaryPerspective: commandDown)
+                session.updateFreeTransform(next)
+            }
+            return
+        }
         if let brushSizeTouch {
             if touches.contains(brushSizeTouch) { updateBrushSize(brushSizeTouch, event: event) }
             return
@@ -291,6 +336,12 @@ final class CanvasSurface: MTKView {
             if historyAction == 2 { session?.undo() }
             if historyAction == 3 { session?.redo() }
         }
+        if let freeTransformTouch, touches.contains(freeTransformTouch) {
+            self.freeTransformTouch = nil
+            self.freeTransformHandle = nil
+            self.freeTransformInitial = nil
+            return
+        }
         if let brushSizeTouch, touches.contains(brushSizeTouch) {
             updateBrushSize(brushSizeTouch, event: event)
             endBrushSizeDrag()
@@ -329,6 +380,12 @@ final class CanvasSurface: MTKView {
         super.touchesCancelled(touches, with: event)
         historyTap?.valid = false
         _ = finishHistoryTapTouches(touches)
+        if let freeTransformTouch, touches.contains(freeTransformTouch) {
+            self.freeTransformTouch = nil
+            self.freeTransformHandle = nil
+            self.freeTransformInitial = nil
+            return
+        }
         if let brushSizeTouch, touches.contains(brushSizeTouch) {
             endBrushSizeDrag()
             return

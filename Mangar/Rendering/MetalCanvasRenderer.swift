@@ -139,6 +139,19 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private let pageGuidePipeline: MTLRenderPipelineState
     private let emptyMask: MTLTexture
     private let fullMask: MTLTexture
+    private let freeTransformPackPipeline: MTLComputePipelineState
+    private let freeTransformResamplePipeline: MTLComputePipelineState
+    private let freeTransformPackMaskPipeline: MTLComputePipelineState
+    private let freeTransformResampleMaskPipeline: MTLComputePipelineState
+    private let freeTransformPreviewPipeline: MTLRenderPipelineState
+    private struct ActiveFreeTransform {
+        var state: FreeTransformState
+        var sourceTexture: MTLTexture
+        var selectionTexture: MTLTexture?
+        var baseTiles: [TileKey: MTLTexture]?
+        var originalKeys: Set<TileKey>
+    }
+    private var activeFreeTransform: ActiveFreeTransform?
     private var tiles: [TileKey: MTLTexture] = [:]
     private var gpuVersions: [TileKey:GPUHistoryTile] = [:]
     private var previewTiles: [TileKey: MTLTexture] = [:]
@@ -254,13 +267,22 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
               let selectionOutlineFragment = library.makeFunction(name: "selectionOutlineFragment"),
               let selectionTintFragment = library.makeFunction(name: "selectionTintFragment"),
               let selectionRectFragment = library.makeFunction(name: "selectionRectOutlineFragment"),
-              let pageGuideFragment = library.makeFunction(name: "pageGuideFragment") else {
+              let pageGuideFragment = library.makeFunction(name: "pageGuideFragment"),
+              let freeTransformPack = library.makeFunction(name: "freeTransformPackTile"),
+              let freeTransformResample = library.makeFunction(name: "freeTransformResampleTile"),
+              let freeTransformPackMask = library.makeFunction(name: "freeTransformPackMask"),
+              let freeTransformResampleMask = library.makeFunction(name: "freeTransformResampleMask"),
+              let freeTransformPreviewFragment = library.makeFunction(name: "freeTransformPreviewFragment") else {
             throw RendererError.unavailable
         }
         self.device = device
         self.usesRasterOrderGroups = usesRasterOrderGroups
         self.queue = queue
         self.clearLayerPipeline = try device.makeComputePipelineState(function: clearLayer)
+        self.freeTransformPackPipeline = try device.makeComputePipelineState(function: freeTransformPack)
+        self.freeTransformResamplePipeline = try device.makeComputePipelineState(function: freeTransformResample)
+        self.freeTransformPackMaskPipeline = try device.makeComputePipelineState(function: freeTransformPackMask)
+        self.freeTransformResampleMaskPipeline = try device.makeComputePipelineState(function: freeTransformResampleMask)
         self.maskFillPipeline = try device.makeComputePipelineState(function: maskFill)
         let maskDescriptor = MTLRenderPipelineDescriptor()
         maskDescriptor.vertexFunction = vertex
@@ -294,6 +316,8 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         self.facingPagePipeline = try device.makeRenderPipelineState(descriptor: tileDescriptor)
         tileDescriptor.fragmentFunction = library.makeFunction(name: "reversePageFragment")
         self.reversePagePipeline = try device.makeRenderPipelineState(descriptor: tileDescriptor)
+        tileDescriptor.fragmentFunction = freeTransformPreviewFragment
+        self.freeTransformPreviewPipeline = try device.makeRenderPipelineState(descriptor: tileDescriptor)
 
         let compositeDescriptor = MTLRenderPipelineDescriptor()
         compositeDescriptor.vertexFunction = vertex
@@ -725,12 +749,15 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             tiles.removeValue(forKey:key); archive.remove(key)
             if let version {
                 gpuVersions[key]=version
-                if let texture=version.resident { tiles[key]=texture }
+                if let texture = version.resident ?? (try? version.texture(device: device)) { tiles[key]=texture }
                 tileContentBounds[key]=version.bounds
             } else { gpuVersions.removeValue(forKey:key); tileContentBounds.removeValue(forKey:key) }
             dirtyBounds[key]=CGRect(x:key.x*256,y:key.y*256,width:256,height:256)
             thumbnailCache.removeValue(forKey:key.layerID); maskThumbnailCache.removeValue(forKey:key.layerID)
             emptyThumbnailLayers.remove(key.layerID)
+        }
+        if transaction.updatesSelection {
+            restoreSelection(forward ? transaction.afterSelection : transaction.beforeSelection)
         }
         onContentChanged?(); view?.setNeedsDisplay()
     }
@@ -1496,7 +1523,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         if includeChecker { selectionMaskTarget = screenSelection }
         let inspectingSelection = includeChecker && showsSelectionTint && selection != nil
         let tintID = includeChecker ? viewportTintLayerID : nil
-        let needsCompositing = !inspectingSelection && (tintID != nil || page.layers.contains { $0.hasMask || $0.opacity != 1 || $0.blendMode != .normal || $0.tone?.isEnabled == true || $0.curves?.isEnabled == true })
+        let needsCompositing = !inspectingSelection && (activeFreeTransform != nil || tintID != nil || page.layers.contains { $0.hasMask || $0.opacity != 1 || $0.blendMode != .normal || $0.tone?.isEnabled == true || $0.curves?.isEnabled == true })
         let composite = needsCompositing ? composeGroup(parentID: nil, depth: 0,
             commandBuffer: commandBuffer, viewport: viewport, zoom: zoom,
             rotation: rotation, pan: pan, tintLayerID: tintID, tintTarget: viewportTintTarget) : nil
@@ -1802,12 +1829,44 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
             } else {
                 guard let encoder else { return nil }
-                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LayerCompositeUniforms>.stride, index: 0)
-                for (rect,texture) in displayTiles(layerID:layer.id,zoom:zoom) {
-                    var quad = layerQuad(rect, layerID:layer.id, viewport: vp, zoom: zoom, rotation: rotation, pan: pan)
-                    encoder.setVertexBytes(&quad, length: MemoryLayout<QuadUniforms>.stride, index: 0)
-                    encoder.setFragmentTexture(texture, index: 0)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                if let active = activeFreeTransform, active.state.layerID == layer.id, active.state.target == .content {
+                    if let baseTiles = active.baseTiles {
+                        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LayerCompositeUniforms>.stride, index: 0)
+                        for (rect, texture) in displayTiles(layerID: layer.id, zoom: zoom) {
+                            let tx = Int(floor(rect.minX / 256)), ty = Int(floor(rect.minY / 256))
+                            let key = TileKey(layerID: layer.id, x: tx, y: ty, target: .content)
+                            let shown = baseTiles[key] ?? texture
+                            var quad = layerQuad(rect, layerID: layer.id, viewport: vp, zoom: zoom, rotation: rotation, pan: pan)
+                            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+                            encoder.setFragmentTexture(shown, index: 0)
+                            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                        }
+                    }
+                    if let inv = active.state.inverseHomographyToUV() {
+                        let offset = activeLayerOffsets[layer.id] ?? .zero
+                        var previewUniforms = FreeTransformPreviewUniforms(
+                            invHomography: inv,
+                            renderOrigin: SIMD2<Float>(Float(renderOrigin.x), Float(renderOrigin.y)),
+                            layerOffset: SIMD2<Float>(Float(offset.x), Float(offset.y)),
+                            opacity: Float(layer.opacity),
+                            padding: .zero
+                        )
+                        var quad = layerQuad(active.state.destinationBounds, layerID: layer.id, viewport: vp, zoom: zoom, rotation: rotation, pan: pan)
+                        encoder.setRenderPipelineState(freeTransformPreviewPipeline)
+                        encoder.setVertexBytes(&quad, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+                        encoder.setFragmentBytes(&previewUniforms, length: MemoryLayout<FreeTransformPreviewUniforms>.stride, index: 0)
+                        encoder.setFragmentTexture(active.sourceTexture, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                        encoder.setRenderPipelineState(layerCompositePipeline)
+                    }
+                } else {
+                    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LayerCompositeUniforms>.stride, index: 0)
+                    for (rect,texture) in displayTiles(layerID:layer.id,zoom:zoom) {
+                        var quad = layerQuad(rect, layerID:layer.id, viewport: vp, zoom: zoom, rotation: rotation, pan: pan)
+                        encoder.setVertexBytes(&quad, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+                        encoder.setFragmentTexture(texture, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                    }
                 }
             }
         }
@@ -2207,6 +2266,281 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
               let png = UIImage(cgImage: image).pngData() else { throw RendererError.exportFailed }
         return png
     }
+
+    // MARK: - Free Transform
+
+    func beginFreeTransform(layerID: UUID, target: LayerEditTarget) -> FreeTransformState? {
+        guard target == .content,
+              let layer = page.layers.first(where: { $0.id == layerID }),
+              layer.kind == .paint else { return nil }
+        tileContents.synchronize()
+        resolveTileContentBounds()
+        let layerKeys = tileKeys.filter { $0.layerID == layerID && $0.target == .content }
+        guard !layerKeys.isEmpty else { return nil }
+
+        let layerSel = layerSelection(offset: layerOffset(layerID))
+        var sourceBounds = CGRect.null
+        var sourceKeys: [TileKey] = []
+        if let layerSel {
+            sourceBounds = layerSel.bounds.integral
+            for key in layerKeys {
+                let tileRect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+                if tileRect.intersects(sourceBounds) {
+                    sourceKeys.append(key)
+                }
+            }
+        } else {
+            guard !layerKeys.isEmpty else { return nil }
+            for key in layerKeys {
+                let contentRect = tileContentBounds[key] ?? CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+                sourceBounds = sourceBounds.union(contentRect)
+                sourceKeys.append(key)
+            }
+            sourceBounds = sourceBounds.integral
+        }
+        guard !sourceBounds.isNull, !sourceBounds.isEmpty,
+              sourceBounds.width <= 16384, sourceBounds.height <= 16384 else { return nil }
+
+        let width = Int(sourceBounds.width), height = Int(sourceBounds.height)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead, .shaderWrite]
+        guard let packed = device.makeTexture(descriptor: desc),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else { return nil }
+        // Zero-initialize packed texture.
+        let zeroBytes = Data(count: width * height * 4)
+        zeroBytes.withUnsafeBytes { packed.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: width * 4) }
+
+        var baseTiles: [TileKey: MTLTexture]? = layerSel != nil ? [:] : nil
+        encoder.setComputePipelineState(freeTransformPackPipeline)
+        let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
+        let threadgroups = MTLSize(width: 16, height: 16, depth: 1)
+
+        for key in sourceKeys {
+            guard let tileTex = ensureTileLoaded(key) else { continue }
+            let selTex: MTLTexture
+            if let layerSel {
+                selTex = layerSel.tiles[SelectionTileKey(x: key.x, y: key.y)] ?? emptyMask
+            } else {
+                selTex = fullMask
+            }
+            let baseOut = layerSel != nil ? newTile(target: .content) : emptyMask
+            if layerSel != nil { baseTiles?[key] = baseOut }
+            var destOffset = SIMD2<Int32>(Int32(key.x * 256) - Int32(sourceBounds.minX),
+                                          Int32(key.y * 256) - Int32(sourceBounds.minY))
+            var hasSel: UInt32 = layerSel != nil ? 1 : 0
+            encoder.setTexture(tileTex, index: 0)
+            encoder.setTexture(selTex, index: 1)
+            encoder.setTexture(packed, index: 2)
+            encoder.setTexture(baseOut, index: 3)
+            encoder.setBytes(&destOffset, length: MemoryLayout<SIMD2<Int32>>.stride, index: 0)
+            encoder.setBytes(&hasSel, length: MemoryLayout<UInt32>.stride, index: 1)
+            encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+        }
+        var selectionTexture: MTLTexture?
+        if let layerSel {
+            let maskDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false)
+            maskDesc.storageMode = .shared
+            maskDesc.usage = [.shaderRead, .shaderWrite]
+            if let packedMask = device.makeTexture(descriptor: maskDesc) {
+                let zeroMask = Data(count: width * height)
+                zeroMask.withUnsafeBytes { packedMask.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: width) }
+                encoder.setComputePipelineState(freeTransformPackMaskPipeline)
+                for (selKey, selTile) in layerSel.tiles {
+                    var destOffset = SIMD2<Int32>(Int32(selKey.x * 256) - Int32(sourceBounds.minX),
+                                                  Int32(selKey.y * 256) - Int32(sourceBounds.minY))
+                    encoder.setTexture(selTile, index: 0)
+                    encoder.setTexture(packedMask, index: 1)
+                    encoder.setBytes(&destOffset, length: MemoryLayout<SIMD2<Int32>>.stride, index: 0)
+                    encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+                }
+                selectionTexture = packedMask
+            }
+        }
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+
+        let state = FreeTransformState(layerID: layerID, target: target, sourceBounds: sourceBounds)
+        activeFreeTransform = ActiveFreeTransform(state: state, sourceTexture: packed, selectionTexture: selectionTexture, baseTiles: baseTiles, originalKeys: Set(sourceKeys))
+        view?.setNeedsDisplay()
+        return state
+    }
+
+    func updateFreeTransform(_ state: FreeTransformState) {
+        guard activeFreeTransform != nil else { return }
+        activeFreeTransform?.state = state
+        view?.setNeedsDisplay()
+    }
+
+    func cancelFreeTransform() {
+        guard activeFreeTransform != nil else { return }
+        activeFreeTransform = nil
+        view?.setNeedsDisplay()
+    }
+
+    func commitFreeTransform() -> GPUTransactionCommand? {
+        guard let active = activeFreeTransform else { return nil }
+        activeFreeTransform = nil
+        let state = active.state
+        guard !state.isIdentity, let inv = state.inverseHomographyToUV() else {
+            view?.setNeedsDisplay()
+            return nil
+        }
+
+        let destBounds = page.boundary.clip(state.destinationBounds).integral
+        var destKeys = Set<TileKey>()
+        if !destBounds.isNull && !destBounds.isEmpty {
+            let minTX = Int(floor(destBounds.minX / 256))
+            let maxTX = Int(floor((destBounds.maxX - 1) / 256))
+            let minTY = Int(floor(destBounds.minY / 256))
+            let maxTY = Int(floor((destBounds.maxY - 1) / 256))
+            if minTX <= maxTX && minTY <= maxTY {
+                for ty in minTY...maxTY {
+                    for tx in minTX...maxTX {
+                        destKeys.insert(TileKey(layerID: state.layerID, x: tx, y: ty, target: .content))
+                    }
+                }
+            }
+        }
+
+        let touchedKeys = active.originalKeys.union(destKeys)
+        guard !touchedKeys.isEmpty,
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else {
+            view?.setNeedsDisplay()
+            return nil
+        }
+
+        var beforeTiles: [TileKey: GPUHistoryTile] = [:]
+        for key in touchedKeys {
+            if let existing = gpuVersion(for: key) {
+                beforeTiles[key] = existing
+            }
+        }
+
+        var newTextures: [TileKey: MTLTexture] = [:]
+        encoder.setComputePipelineState(freeTransformResamplePipeline)
+        let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
+        let threadgroups = MTLSize(width: 16, height: 16, depth: 1)
+
+        for key in destKeys {
+            let output = newTile(target: .content)
+            let baseTex = active.baseTiles?[key] ?? (active.baseTiles != nil ? ensureTileLoaded(key) : nil)
+            var uniforms = FreeTransformUniforms(
+                invHomography: inv,
+                tileOrigin: SIMD2<Float>(Float(key.x * 256), Float(key.y * 256)),
+                hasBase: baseTex != nil ? 1 : 0,
+                padding: 0
+            )
+            encoder.setTexture(active.sourceTexture, index: 0)
+            encoder.setTexture(baseTex ?? emptyMask, index: 1)
+            encoder.setTexture(output, index: 2)
+            encoder.setBytes(&uniforms, length: MemoryLayout<FreeTransformUniforms>.stride, index: 0)
+            encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+            newTextures[key] = output
+        }
+        var newSelectionTiles: [SelectionTileKey: MTLTexture] = [:]
+        if let selectionTexture = active.selectionTexture, !destBounds.isNull, !destBounds.isEmpty {
+            let offset = layerOffset(state.layerID)
+            let worldDestBounds = page.boundary.clip(destBounds.offsetBy(dx: offset.x, dy: offset.y)).integral
+            if !worldDestBounds.isNull && !worldDestBounds.isEmpty {
+                let minTX = Int(floor(worldDestBounds.minX / 256))
+                let maxTX = Int(floor((worldDestBounds.maxX - 1) / 256))
+                let minTY = Int(floor(worldDestBounds.minY / 256))
+                let maxTY = Int(floor((worldDestBounds.maxY - 1) / 256))
+                if minTX <= maxTX && minTY <= maxTY {
+                    encoder.setComputePipelineState(freeTransformResampleMaskPipeline)
+                    for ty in minTY...maxTY {
+                        for tx in minTX...maxTX {
+                            let maskOut = newTile(target: .mask)
+                            var uniforms = FreeTransformUniforms(
+                                invHomography: inv,
+                                tileOrigin: SIMD2<Float>(Float(tx * 256) - Float(offset.x), Float(ty * 256) - Float(offset.y)),
+                                hasBase: 0,
+                                padding: 0
+                            )
+                            encoder.setTexture(selectionTexture, index: 0)
+                            encoder.setTexture(maskOut, index: 1)
+                            encoder.setBytes(&uniforms, length: MemoryLayout<FreeTransformUniforms>.stride, index: 0)
+                            encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+                            newSelectionTiles[SelectionTileKey(x: tx, y: ty)] = maskOut
+                        }
+                    }
+                }
+            }
+        }
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+
+        let beforeSelection = selection
+        var afterSelection = selection
+        if active.selectionTexture != nil {
+            let offset = layerOffset(state.layerID)
+            let worldDestBounds = page.boundary.clip(destBounds.offsetBy(dx: offset.x, dy: offset.y)).integral
+            if !newSelectionTiles.isEmpty && !worldDestBounds.isNull && !worldDestBounds.isEmpty {
+                var newTileBounds: [SelectionTileKey: CGRect] = [:]
+                for key in newSelectionTiles.keys {
+                    let rect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256).intersection(worldDestBounds)
+                    if !rect.isNull && !rect.isEmpty { newTileBounds[key] = rect }
+                }
+                afterSelection = SelectionSnapshot(defaultCoverage: 0, tiles: newSelectionTiles, tileBounds: newTileBounds,
+                                                   bounds: worldDestBounds, outlineKeys: Set(newSelectionTiles.keys))
+            } else {
+                afterSelection = nil
+            }
+        }
+
+        var patches: [GPUTexturePatch] = []
+        for key in touchedKeys {
+            let finalTex: MTLTexture?
+            if let resampled = newTextures[key] {
+                finalTex = resampled
+            } else if let base = active.baseTiles?[key] {
+                finalTex = base
+            } else {
+                finalTex = nil
+            }
+            let tileRect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+            let afterHistory = finalTex.map { GPUHistoryTile.captured(texture: $0, target: .content, bounds: tileRect) }
+            if beforeTiles[key] != nil || afterHistory != nil {
+                patches.append(GPUTexturePatch(key: key, before: beforeTiles[key], after: afterHistory))
+            }
+        }
+
+        view?.setNeedsDisplay()
+        guard !patches.isEmpty || active.selectionTexture != nil else { return nil }
+        return GPUTransactionCommand(label: L10n.text("transform.title"),
+                                     beforeLayers: page.layers, afterLayers: page.layers, patches: patches,
+                                     updatesSelection: active.selectionTexture != nil,
+                                     beforeSelection: beforeSelection, afterSelection: afterSelection)
+    }
+
+    private func ensureTileLoaded(_ key: TileKey) -> MTLTexture? {
+        if let resident = tiles[key] { return resident }
+        guard tileKeys.contains(key), let data = try? archive.read(key) else { return nil }
+        let tex = newTile(target: key.target)
+        data.withUnsafeBytes { tex.replace(region: MTLRegionMake2D(0, 0, 256, 256), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 256 * key.target.bytesPerPixel) }
+        tiles[key] = tex
+        return tex
+    }
+}
+
+private struct FreeTransformUniforms {
+    var invHomography: simd_float3x3
+    var tileOrigin: SIMD2<Float>
+    var hasBase: UInt32
+    var padding: UInt32
+}
+
+private struct FreeTransformPreviewUniforms {
+    var invHomography: simd_float3x3
+    var renderOrigin: SIMD2<Float>
+    var layerOffset: SIMD2<Float>
+    var opacity: Float
+    var padding: SIMD3<Float>
 }
 
 private extension CGRect {

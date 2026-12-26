@@ -20,6 +20,7 @@ struct VerticalDragProperty: UIViewRepresentable {
     let change: (Double) -> Void
     let end: (Bool) -> Void
     var emphasized = false
+    var fontSize: CGFloat = 9
     @Environment(\.isEnabled) private var isEnabled
 
     func makeUIView(context: Context) -> VerticalPropertyView { VerticalPropertyView() }
@@ -29,7 +30,7 @@ struct VerticalDragProperty: UIViewRepresentable {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         view.configure(text: text, label: label, value: value, begin: begin, change: change, end: end,
-                       enabled: isEnabled, emphasized: emphasized)
+                       enabled: isEnabled, emphasized: emphasized, fontSize: fontSize)
     }
     static func dismantleUIView(_ view: VerticalPropertyView, coordinator: ()) { view.finish(commit: false) }
 }
@@ -81,9 +82,10 @@ final class VerticalPropertyView: UIView, UIGestureRecognizerDelegate {
     }
     func configure(text: String, label: String, value: VerticalDragProperty.Value,
                    begin: @escaping () -> Void, change: @escaping (Double) -> Void,
-                   end: @escaping (Bool) -> Void, enabled: Bool, emphasized: Bool) {
+                   end: @escaping (Bool) -> Void, enabled: Bool, emphasized: Bool, fontSize: CGFloat = 9) {
         if !enabled { finish(commit: false) }
         isUserInteractionEnabled = enabled
+        title.font = .monospacedDigitSystemFont(ofSize: fontSize, weight: .medium)
         title.textColor = UIColor.white.withAlphaComponent(enabled ? (emphasized ? 0.95 : 0.65) : 0.3)
         accessibilityTraits = enabled ? [.adjustable] : [.adjustable, .notEnabled]
         title.text = text

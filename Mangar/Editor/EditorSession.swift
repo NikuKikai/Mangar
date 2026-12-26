@@ -36,6 +36,7 @@ final class EditorSession: ObservableObject {
     }
     @Published var selectedTool: DrawingTool = .brush
     @Published var activeModifiers: Set<EditorModifier> = []
+    @Published var freeTransform: FreeTransformState?
     @Published var message: String?
     @Published var exportURL: URL?
     @Published private(set) var viewportRevision = 0
@@ -399,7 +400,7 @@ final class EditorSession: ObservableObject {
     }
 
     func beginSelection(at point: CGPoint, shift: Bool, option: Bool) {
-        guard selectedTool.isRegionTool else { return }
+        guard freeTransform == nil, selectedTool.isRegionTool else { return }
         endStroke()
         cancelSelection()
         if selectedTool == .lassoFill {
@@ -477,6 +478,7 @@ final class EditorSession: ObservableObject {
     }
 
     func changeSelection(_ command: SelectionCommand) {
+        guard freeTransform == nil else { return }
         cancelStroke()
         cancelSelection()
         perform(.selection(command))
@@ -814,7 +816,48 @@ final class EditorSession: ObservableObject {
         toggleLock(selectedLayerID)
     }
 
+    var canStartFreeTransform: Bool {
+        guard freeTransform == nil,
+              let layer = selectedLayer,
+              layer.kind == .paint,
+              selectedEditTarget == .content,
+              !page.isEffectivelyLocked(layer.id) else { return false }
+        return true
+    }
+
+    func beginFreeTransform() {
+        guard canStartFreeTransform, let id = selectedLayerID else { return }
+        endStroke()
+        endLayerPropertyEdit()
+        cancelSelection()
+        if let state = renderer.beginFreeTransform(layerID: id, target: selectedEditTarget) {
+            freeTransform = state
+        }
+    }
+
+    func updateFreeTransform(_ state: FreeTransformState) {
+        guard freeTransform != nil else { return }
+        freeTransform = state
+        renderer.updateFreeTransform(state)
+    }
+
+    func cancelFreeTransform() {
+        guard freeTransform != nil else { return }
+        freeTransform = nil
+        renderer.cancelFreeTransform()
+    }
+
+    func commitFreeTransform() {
+        guard freeTransform != nil else { return }
+        freeTransform = nil
+        guard let transaction = renderer.commitFreeTransform() else { return }
+        let before = transaction.patches.compactMap(\.before)
+        _ = perform(.gpuTransaction(transaction))
+        Task { await GPUHistoryArchiver.shared.enqueue(before) }
+    }
+
     func undo() {
+        cancelFreeTransform()
         endLayerPropertyEdit()
         cancelStroke()
         cancelSelection()
@@ -1331,7 +1374,7 @@ final class EditorSession: ObservableObject {
         guard source.sessionID == pluginSessionID, source.projectID == pluginProjectID,
               source.pageID == page.id, source.layerID == selectedLayerID,
               source.revision == UInt64(historyRevision), target == (selectedEditTarget == .mask ? .mask:.content),
-              activeStroke == nil, layerPropertyOriginal == nil, regionTool == nil, !isFilling,
+              activeStroke == nil, layerPropertyOriginal == nil, regionTool == nil, freeTransform == nil, !isFilling,
               let primary=selectedLayer, target != .mask || primary.hasMask else { throw EditorMutationError.staleInput }
     }
 

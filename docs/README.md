@@ -34,6 +34,8 @@ ADR 记录决策提出时的背景、方案及约束，不作为当前功能清�
 - [ADR 0021 · 随 App 发布的原生图像插件](adr/0021-native-image-plugins.md)
 
 - [ADR 0022 · 通用 GPU 插件资源与图块历史](adr/0022-gpu-plugin-resources-and-history.md)
+- [ADR 0023 · 可停靠工作区布局与面板停靠策略](adr/0023-dockable-workspace-layout.md)
+- [ADR 0024 · GPU 自由变换（仿射与透视）](adr/0024-gpu-free-transform.md)
 
 ## 第三方来源与许可
 

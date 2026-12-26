@@ -9,9 +9,9 @@
 /* Begin PBXBuildFile section */
 		B10000000000000000000001 /* MangarPluginSDK in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000003 /* MangarPluginSDK */; };
 		B10000000000000000000002 /* GrayscalePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000004 /* GrayscalePlugin */; };
-		C10000000000000000000001 /* Tests/PluginHost/PluginHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */; };
 		B10000000000000000000006 /* MangarPluginUI in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000008 /* MangarPluginUI */; };
 		B10000000000000000000007 /* GrayscalePluginUI in Frameworks */ = {isa = PBXBuildFile; productRef = B10000000000000000000009 /* GrayscalePluginUI */; };
+		C10000000000000000000001 /* Tests/PluginHost/PluginHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* Tests/PluginHost/PluginHostTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */

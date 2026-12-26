@@ -504,3 +504,102 @@ kernel void downsampleCanvasTile(texture2d<float,access::read> a [[texture(0)]],
     }
     out.write(sum*0.25,p);
 }
+
+struct FreeTransformUniforms {
+    float3x3 invHomography;
+    float2 tileOrigin;
+    uint hasBase;
+    uint padding;
+};
+
+struct FreeTransformPreviewUniforms {
+    float3x3 invHomography;
+    float2 renderOrigin;
+    float2 layerOffset;
+    float opacity;
+    float3 padding;
+};
+
+kernel void freeTransformPackTile(texture2d<float, access::read> tile [[texture(0)]],
+                                  texture2d<float, access::read> selection [[texture(1)]],
+                                  texture2d<float, access::write> packed [[texture(2)]],
+                                  texture2d<float, access::write> baseOut [[texture(3)]],
+                                  constant int2 &destOffset [[buffer(0)]],
+                                  constant uint &hasSelection [[buffer(1)]],
+                                  uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 256 || gid.y >= 256) return;
+    float4 src = tile.read(gid);
+    float cov = hasSelection != 0 ? selection.read(gid).r : 1.0;
+    if (hasSelection != 0) {
+        baseOut.write(src * (1.0 - cov), gid);
+    }
+    int2 dst = destOffset + int2(gid);
+    if (dst.x >= 0 && dst.y >= 0 && dst.x < int(packed.get_width()) && dst.y < int(packed.get_height())) {
+        packed.write(src * cov, uint2(dst));
+    }
+}
+
+kernel void freeTransformResampleTile(texture2d<float, access::sample> packed [[texture(0)]],
+                                      texture2d<float, access::read> baseTile [[texture(1)]],
+                                      texture2d<float, access::write> output [[texture(2)]],
+                                      constant FreeTransformUniforms &u [[buffer(0)]],
+                                      uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 256 || gid.y >= 256) return;
+    float3 p = float3(u.tileOrigin.x + float(gid.x) + 0.5, u.tileOrigin.y + float(gid.y) + 0.5, 1.0);
+    float3 uvw = u.invHomography * p;
+    float4 transformed = float4(0.0);
+    if (abs(uvw.z) > 1e-6) {
+        float2 uv = uvw.xy / uvw.z;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            constexpr sampler linear(coord::normalized, address::clamp_to_zero, filter::linear);
+            transformed = packed.sample(linear, uv);
+        }
+    }
+    float4 base = u.hasBase != 0 ? baseTile.read(gid) : float4(0.0);
+    float4 outColor = transformed + base * (1.0 - transformed.a);
+    output.write(outColor, gid);
+}
+
+fragment float4 freeTransformPreviewFragment(QuadOutput in [[stage_in]],
+                                             texture2d<float> packed [[texture(0)]],
+                                             constant FreeTransformPreviewUniforms &u [[buffer(0)]]) {
+    if (any(in.canvasPosition < in.bounds.xy) || any(in.canvasPosition >= in.bounds.zw)) discard_fragment();
+    float2 localPos = in.canvasPosition + u.renderOrigin - u.layerOffset;
+    float3 uvw = u.invHomography * float3(localPos, 1.0);
+    if (abs(uvw.z) <= 1e-6) discard_fragment();
+    float2 uv = uvw.xy / uvw.z;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard_fragment();
+    constexpr sampler linear(coord::normalized, address::clamp_to_zero, filter::linear);
+    float4 color = packed.sample(linear, uv) * u.opacity;
+    if (color.a <= 0.0) discard_fragment();
+    return color;
+}
+
+kernel void freeTransformPackMask(texture2d<float, access::read> maskTile [[texture(0)]],
+                                  texture2d<float, access::write> packedMask [[texture(1)]],
+                                  constant int2 &destOffset [[buffer(0)]],
+                                  uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 256 || gid.y >= 256) return;
+    int2 dst = destOffset + int2(gid);
+    if (dst.x >= 0 && dst.y >= 0 && dst.x < int(packedMask.get_width()) && dst.y < int(packedMask.get_height())) {
+        packedMask.write(float4(maskTile.read(gid).r, 0, 0, 1), uint2(dst));
+    }
+}
+
+kernel void freeTransformResampleMask(texture2d<float, access::sample> packedMask [[texture(0)]],
+                                      texture2d<float, access::write> output [[texture(1)]],
+                                      constant FreeTransformUniforms &u [[buffer(0)]],
+                                      uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 256 || gid.y >= 256) return;
+    float3 p = float3(u.tileOrigin.x + float(gid.x) + 0.5, u.tileOrigin.y + float(gid.y) + 0.5, 1.0);
+    float3 uvw = u.invHomography * p;
+    float cov = 0.0;
+    if (abs(uvw.z) > 1e-6) {
+        float2 uv = uvw.xy / uvw.z;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            constexpr sampler linear(coord::normalized, address::clamp_to_zero, filter::linear);
+            cov = packedMask.sample(linear, uv).r;
+        }
+    }
+    output.write(float4(cov, 0, 0, 1), gid);
+}

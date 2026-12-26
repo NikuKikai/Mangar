@@ -316,6 +316,9 @@ private struct EditorWorkspace: View {
                     CanvasSurfaceRepresentable(session: session)
                         .allowsHitTesting(workspaceView == .canvas)
                         .accessibilityHidden(workspaceView != .canvas)
+                    if workspaceView == .canvas, session.freeTransform != nil {
+                        FreeTransformOverlay(session: session)
+                    }
                     if workspaceView == .canvas, session.showsRulers {
                         CanvasRulerOverlay(session:session).allowsHitTesting(false)
                     }
@@ -529,9 +532,23 @@ private struct EditorWorkspace: View {
                 Button { session.clearSelectedTarget() } label: {
                     ClearCanvasIcon().compactIconTarget()
                 }
-                .disabled(!session.canClearSelectedTarget)
+                .disabled(!session.canClearSelectedTarget || session.freeTransform != nil)
                 .help(session.selectedEditTarget == .mask ? L10n.text("清空蒙版（有选区时仅作用于选区）") : L10n.text("清空图层（有选区时仅作用于选区）"))
                 .accessibilityLabel(L10n.text("清空当前编辑目标"))
+                Button {
+                    if session.freeTransform != nil { session.commitFreeTransform() }
+                    else { session.beginFreeTransform() }
+                } label: {
+                    FreeTransformIcon()
+                        .compactIconTarget()
+                        .foregroundStyle(session.freeTransform != nil ? Color.accentColor : Color.primary)
+                        .background(session.freeTransform != nil ? Color.accentColor.opacity(0.25) : .clear)
+                }
+                .disabled(session.freeTransform == nil && !session.canStartFreeTransform)
+                .keyboardShortcut("t", modifiers: [.command])
+                .help(L10n.text("transform.title"))
+                .accessibilityLabel(L10n.text("transform.title"))
+                .accessibilityAddTraits(session.freeTransform != nil ? [.isSelected] : [])
             }
             Spacer(minLength: 8)
             if workspaceView == .canvas, session.hasSelection {
@@ -552,9 +569,77 @@ private struct EditorWorkspace: View {
                     }.help(L10n.text("清除选区")).accessibilityLabel(L10n.text("清除选区"))
                         .keyboardShortcut("d", modifiers: [.command])
                 }
+                .disabled(session.freeTransform != nil)
                 Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 3)
             }
-            if workspaceView == .pages {
+            if workspaceView == .canvas, var transform = session.freeTransform {
+                HStack(spacing: CompactControlMetrics.buttonSpacing) {
+                    Text(L10n.text("transform.title"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.trailing, 4)
+                    VerticalDragProperty(text: transform.mode.title,
+                                         label: L10n.text("transform.mode"),
+                                         value: .choice(transform.mode.rawValue, FreeTransformMode.allCases.map(\.title)),
+                                         begin: {},
+                                         change: { index in
+                                             if let nextMode = FreeTransformMode(rawValue: Int(index)) {
+                                                 transform.mode = nextMode
+                                                 session.updateFreeTransform(transform)
+                                             }
+                                         },
+                                         end: { _ in },
+                                         emphasized: true,
+                                         fontSize: 12)
+                    .frame(width: 72, height: CompactButtonSize.toolbar.rawValue)
+                    TransformNudgePad(session: session)
+                        .help(L10n.text("transform.action.nudge"))
+                        .accessibilityLabel(L10n.text("transform.action.nudge"))
+                    Button {
+                        transform.flipHorizontal()
+                        session.updateFreeTransform(transform)
+                    } label: {
+                        ControlSymbol(name: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                            .compactIconTarget()
+                    }
+                    .help(L10n.text("transform.action.flipHorizontal"))
+                    .accessibilityLabel(L10n.text("transform.action.flipHorizontal"))
+                    Button {
+                        transform.flipVertical()
+                        session.updateFreeTransform(transform)
+                    } label: {
+                        ControlSymbol(name: "arrow.up.and.down.righttriangle.up.righttriangle.down")
+                            .compactIconTarget()
+                    }
+                    .help(L10n.text("transform.action.flipVertical"))
+                    .accessibilityLabel(L10n.text("transform.action.flipVertical"))
+                    Button {
+                        transform.reset()
+                        session.updateFreeTransform(transform)
+                    } label: {
+                        ControlSymbol(name: "arrow.counterclockwise")
+                            .compactIconTarget()
+                    }
+                    .disabled(transform.isIdentity)
+                    .help(L10n.text("transform.action.reset"))
+                    .accessibilityLabel(L10n.text("transform.action.reset"))
+                    Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 18).padding(.horizontal, 3)
+                    Button { session.cancelFreeTransform() } label: {
+                        ControlSymbol(name: "xmark").compactIconTarget()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .help(L10n.text("transform.action.cancel"))
+                    .accessibilityLabel(L10n.text("transform.action.cancel"))
+                    Button { session.commitFreeTransform() } label: {
+                        ControlSymbol(name: "checkmark")
+                            .compactIconTarget()
+                            .foregroundStyle(Color.white)
+                            .background(Color.accentColor)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .help(L10n.text("transform.action.commit"))
+                    .accessibilityLabel(L10n.text("transform.action.commit"))
+                }
+            } else if workspaceView == .pages {
                 if session.manifest.purpose == .unrestricted {
                     Button {
                         showAppMenu = false
@@ -1878,5 +1963,80 @@ private struct ClearCanvasIcon: View {
             }
             context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
         }
+    }
+}
+
+/// Free Transform icon: a bounding frame with four crisp corner handles.
+private struct FreeTransformIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let inset: CGFloat = 5.5
+            let rect = CGRect(x: inset, y: inset, width: size.width - inset * 2, height: size.height - inset * 2)
+            context.stroke(Path(rect), with: .foreground, style: StrokeStyle(lineWidth: 1.1, dash: [2.2, 1.8]))
+            let h: CGFloat = 3.6
+            let corners = [
+                CGPoint(x: rect.minX, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+            ]
+            for pt in corners {
+                let box = CGRect(x: pt.x - h / 2, y: pt.y - h / 2, width: h, height: h)
+                context.fill(Path(box), with: .foreground)
+            }
+        }
+    }
+}
+
+/// 2D joystick-styled fine nudge pad for Free Transform.
+/// Maps drag offset directly to an absolute proportional translation from the
+/// drag-start state (holding still never causes continuous drift).
+private struct TransformNudgePad: View {
+    @ObservedObject var session: EditorSession
+    @State private var initialTransform: FreeTransformState?
+    @State private var nubOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(initialTransform != nil ? 0.55 : 0.30), lineWidth: 1)
+                .frame(width: 18, height: 18)
+            Circle()
+                .fill(initialTransform != nil ? Color.accentColor : Color.primary)
+                .frame(width: 6, height: 6)
+                .offset(nubOffset)
+        }
+        .compactIconTarget()
+        .background(initialTransform != nil ? Color.accentColor.opacity(0.22) : Color.clear)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if initialTransform == nil { initialTransform = session.freeTransform }
+                    guard let initial = initialTransform else { return }
+                    let visualMax: CGFloat = 5
+                    let len = hypot(value.translation.width, value.translation.height)
+                    if len > visualMax {
+                        let scale = visualMax / len
+                        nubOffset = CGSize(width: value.translation.width * scale, height: value.translation.height * scale)
+                    } else {
+                        nubOffset = value.translation
+                    }
+                    // Absolute proportional nudge: 0.5 canvas px per screen pt (divided by zoom for fine control).
+                    let zoom = max(session.renderer.zoom, 0.1)
+                    let rot = -session.renderer.rotation
+                    let sx = value.translation.width * 0.5 / zoom
+                    let sy = value.translation.height * 0.5 / zoom
+                    let dx = sx * cos(rot) - sy * sin(rot)
+                    let dy = sx * sin(rot) + sy * cos(rot)
+                    var next = initial
+                    if let currentMode = session.freeTransform?.mode { next.mode = currentMode }
+                    next.translate(dx: dx, dy: dy)
+                    session.updateFreeTransform(next)
+                }
+                .onEnded { _ in
+                    initialTransform = nil
+                    nubOffset = .zero
+                }
+        )
     }
 }

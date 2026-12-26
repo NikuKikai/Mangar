@@ -140,10 +140,15 @@ struct GPUTransactionCommand: Codable {
     var beforeLayers: [LayerRecord]
     var afterLayers: [LayerRecord]
     var patches: [GPUTexturePatch]
+    var updatesSelection = false
+    var beforeSelection: SelectionSnapshot? = nil
+    var afterSelection: SelectionSnapshot? = nil
     var versions: [GPUHistoryTile] { patches.flatMap { [$0.before,$0.after].compactMap { $0 } } }
     // Resource handles only live in session history, never in project JSON.
-    init(label: String,beforeLayers: [LayerRecord],afterLayers: [LayerRecord],patches: [GPUTexturePatch]) {
+    init(label: String,beforeLayers: [LayerRecord],afterLayers: [LayerRecord],patches: [GPUTexturePatch],
+         updatesSelection: Bool = false,beforeSelection: SelectionSnapshot? = nil,afterSelection: SelectionSnapshot? = nil) {
         self.label=label; self.beforeLayers=beforeLayers; self.afterLayers=afterLayers; self.patches=patches
+        self.updatesSelection=updatesSelection; self.beforeSelection=beforeSelection; self.afterSelection=afterSelection
     }
     init(from decoder: Decoder) throws { throw DecodingError.dataCorrupted(.init(codingPath:decoder.codingPath,debugDescription:"GPU history is session-local")) }
     func encode(to encoder: Encoder) throws { throw EncodingError.invalidValue(label,.init(codingPath:encoder.codingPath,debugDescription:"GPU history is session-local")) }

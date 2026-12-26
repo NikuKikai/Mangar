@@ -848,52 +848,96 @@ private struct EditorWorkspace: View {
             .help(L10n.text("铅笔"))
             .accessibilityLabel(L10n.text("铅笔"))
             .accessibilityAddTraits(session.selectedTool == .brush && session.brush.resourceID == nil && session.brush.preset == .pencil ? .isSelected : [])
-            SlideSelectToolControl(items: BrushPresetID.inkPresets.map {
-                SlideSelectToolItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
-            } + session.brushResources.map {
-                SlideSelectToolItem(id: $0.id.uuidString, name: $0.name, icon: "paintbrush.pointed")
-            }, currentID: session.inkBrushID,
-                selected: session.selectedTool == .brush && (session.brush.resourceID != nil || BrushPresetID.inkPresets.contains(session.brush.preset)),
-                activate: { session.activateInkBrush() }, choose: { id in
-                    if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
-                    else if let resource = session.brushResources.first(where: { $0.id.uuidString == id }) {
-                        session.selectBrushResource(resource)
+            SlideActionButton(
+                icon: session.inkPreset.icon,
+                label: session.inkPreset.name,
+                isSelected: session.selectedTool == .brush && (session.brush.resourceID != nil || BrushPresetID.inkPresets.contains(session.brush.preset)),
+                size: .tool,
+                directionPolicy: .inward(fallback: .trailing),
+                onTap: { session.activateInkBrush() },
+                slide: .menu(
+                    items: BrushPresetID.inkPresets.map {
+                        SlideActionItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
+                    } + session.brushResources.map {
+                        SlideActionItem(id: $0.id.uuidString, name: $0.name, icon: "paintbrush.pointed")
+                    },
+                    currentID: session.inkBrushID,
+                    remembersSelection: true,
+                    onSelect: { id in
+                        if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
+                        else if let resource = session.brushResources.first(where: { $0.id.uuidString == id }) {
+                            session.selectBrushResource(resource)
+                        }
                     }
-                })
+                )
+            )
                 .compactIconTarget(.tool)
                 .background {
                     Button(L10n.text("选择墨水笔")) { session.activateInkBrush() }
                         .keyboardShortcut("b", modifiers: []).hidden().accessibilityHidden(true)
                 }
                 .help(L10n.format("%@ · 向右滑动选择笔刷", "\(session.inkPreset.name)"))
-            SlideSelectToolControl(items: BrushPresetID.oilPresets.map {
-                SlideSelectToolItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
-            }, currentID: BrushPresetID.oilFlat.rawValue,
-                selected: session.selectedTool == .brush && session.brush.resourceID == nil && session.brush.preset == .oilFlat,
-                activate: { session.selectBrush(.oilFlat) }, choose: { id in
-                    if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
-                })
+            SlideActionButton(
+                icon: BrushPresetID.oilFlat.icon,
+                label: BrushPresetID.oilFlat.name,
+                isSelected: session.selectedTool == .brush && session.brush.resourceID == nil && session.brush.preset == .oilFlat,
+                size: .tool,
+                directionPolicy: .inward(fallback: .trailing),
+                onTap: { session.selectBrush(.oilFlat) },
+                slide: .menu(
+                    items: BrushPresetID.oilPresets.map {
+                        SlideActionItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
+                    },
+                    currentID: BrushPresetID.oilFlat.rawValue,
+                    remembersSelection: true,
+                    onSelect: { id in
+                        if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
+                    }
+                )
+            )
                 .compactIconTarget(.tool)
                 .help(L10n.text("油画笔 · 向右滑动选择笔刷"))
-            SlideSelectToolControl(items: BrushPresetID.watercolorPresets.map {
-                SlideSelectToolItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
-            }, currentID: BrushPresetID.watercolorWash.rawValue,
-                selected: session.selectedTool == .brush && session.brush.resourceID == nil && session.brush.preset == .watercolorWash,
-                activate: { session.selectBrush(.watercolorWash) }, choose: { id in
-                    if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
-                })
+            SlideActionButton(
+                icon: BrushPresetID.watercolorWash.icon,
+                label: BrushPresetID.watercolorWash.name,
+                isSelected: session.selectedTool == .brush && session.brush.resourceID == nil && session.brush.preset == .watercolorWash,
+                size: .tool,
+                directionPolicy: .inward(fallback: .trailing),
+                onTap: { session.selectBrush(.watercolorWash) },
+                slide: .menu(
+                    items: BrushPresetID.watercolorPresets.map {
+                        SlideActionItem(id: $0.rawValue, name: $0.name, icon: $0.icon)
+                    },
+                    currentID: BrushPresetID.watercolorWash.rawValue,
+                    remembersSelection: true,
+                    onSelect: { id in
+                        if let preset = BrushPresetID(rawValue: id) { session.selectBrush(preset) }
+                    }
+                )
+            )
                 .compactIconTarget(.tool)
                 .help(L10n.text("水彩笔 · 向右滑动选择笔刷"))
             toolButton(.eraser, icon: "eraser.fill", name: L10n.text("橡皮擦"))
                 .keyboardShortcut("e", modifiers: [])
-            SlideSelectToolControl(items: [
-                SlideSelectToolItem(id: DrawingTool.selection.rawValue, name: L10n.text("矩形选区"), icon: "rectangle.dashed"),
-                SlideSelectToolItem(id: DrawingTool.lassoSelection.rawValue, name: L10n.text("套索选区"), icon: "lasso")
-            ], currentID: selectionTool.rawValue, selected: session.selectedTool.isSelectionTool,
-                activate: { activateSelectionTool(selectionTool) },
-                choose: { id in
-                    if let tool = DrawingTool(rawValue: id), tool.isSelectionTool { activateSelectionTool(tool) }
-                })
+            SlideActionButton(
+                icon: selectionTool == .lassoSelection ? "lasso" : "rectangle.dashed",
+                label: L10n.text("矩形选区"),
+                isSelected: session.selectedTool.isSelectionTool,
+                size: .tool,
+                directionPolicy: .inward(fallback: .trailing),
+                onTap: { activateSelectionTool(selectionTool) },
+                slide: .menu(
+                    items: [
+                        SlideActionItem(id: DrawingTool.selection.rawValue, name: L10n.text("矩形选区"), icon: "rectangle.dashed"),
+                        SlideActionItem(id: DrawingTool.lassoSelection.rawValue, name: L10n.text("套索选区"), icon: "lasso"),
+                    ],
+                    currentID: selectionTool.rawValue,
+                    remembersSelection: true,
+                    onSelect: { id in
+                        if let tool = DrawingTool(rawValue: id), tool.isSelectionTool { activateSelectionTool(tool) }
+                    }
+                )
+            )
                 .compactIconTarget(.tool)
                 .background {
                     Group {
@@ -1036,23 +1080,28 @@ private struct EditorWorkspace: View {
                 .disabled(session.selectedLayerID == nil)
                 .help(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
                 .accessibilityLabel(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
-                SlideSelectToolControl(
-                    items: [
-                        SlideSelectToolItem(id: "default",
+                SlideActionButton(
+                    icon: "square.stack.3d.down.right",
+                    label: session.isDefaultMergeDown ? L10n.text("layer.merge.down") : L10n.text("layer.merge.selected"),
+                    size: .toolbar,
+                    directionPolicy: .fixed(.bottom),
+                    onTap: { session.mergeDefault() },
+                    slide: .menu(
+                        items: [
+                            SlideActionItem(id: "default",
                                             name: session.isDefaultMergeDown ? L10n.text("layer.merge.down") : L10n.text("layer.merge.selected"),
                                             icon: "square.stack.3d.down.right"),
-                        SlideSelectToolItem(id: "visible",
+                            SlideActionItem(id: "visible",
                                             name: L10n.text("layer.merge.visible"),
                                             icon: "square.stack.3d.up"),
-                    ],
-                    currentID: "default",
-                    selected: false,
-                    direction: .bottom,
-                    activate: { session.mergeDefault() },
-                    choose: { id in
-                        if id == "visible" { session.mergeVisible() }
-                        else { session.mergeDefault() }
-                    }
+                        ],
+                        currentID: "default",
+                        remembersSelection: false,
+                        onSelect: { id in
+                            if id == "visible" { session.mergeVisible() }
+                            else { session.mergeDefault() }
+                        }
+                    )
                 )
                 .compactIconTarget()
                 .disabled(!session.canMergeDefault && !session.canMergeVisible)
@@ -1069,18 +1118,30 @@ private struct EditorWorkspace: View {
             .buttonStyle(ImmediateButtonStyle())
             .frame(height: 24)
             HStack(spacing: 0) {
-                SlideOutButton(icon: "circle.grid.3x3.fill", label: L10n.text("网点效果"),
-                    isOn: !session.selectedLayerIDs.isEmpty && !session.selectedToneWillEnable,
-                    isExpanded: effectPanel == .tone,
-                    action: { session.toggleSelectedTone() },
-                    expand: { session.endLayerPropertyEdit(); effectPanel = .tone })
+                SlideActionButton(
+                    icon: "circle.grid.3x3.fill",
+                    label: L10n.text("网点效果"),
+                    isSelected: !session.selectedLayerIDs.isEmpty && !session.selectedToneWillEnable,
+                    size: .toolbar,
+                    directionPolicy: .fixed(.bottom),
+                    onTap: { session.toggleSelectedTone() },
+                    slide: .trigger(isExpanded: effectPanel == .tone, onTrigger: {
+                        session.endLayerPropertyEdit(); effectPanel = .tone
+                    })
+                )
                     .compactIconTarget()
                     .disabled(session.selectedLayerID == nil)
-                SlideOutButton(icon: "chart.xyaxis.line", label: L10n.text("曲线调整"),
-                    isOn: !session.selectedLayerIDs.isEmpty && !session.selectedCurvesWillEnable,
-                    isExpanded: effectPanel == .curves,
-                    action: { session.toggleSelectedCurves() },
-                    expand: { session.endLayerPropertyEdit(); effectPanel = .curves })
+                SlideActionButton(
+                    icon: "chart.xyaxis.line",
+                    label: L10n.text("曲线调整"),
+                    isSelected: !session.selectedLayerIDs.isEmpty && !session.selectedCurvesWillEnable,
+                    size: .toolbar,
+                    directionPolicy: .fixed(.bottom),
+                    onTap: { session.toggleSelectedCurves() },
+                    slide: .trigger(isExpanded: effectPanel == .curves, onTrigger: {
+                        session.endLayerPropertyEdit(); effectPanel = .curves
+                    })
+                )
                     .compactIconTarget().disabled(session.selectedLayerID == nil)
                 Button { session.showsTargetTint.toggle() } label: {
                     layerActionIcon("drop.halffull")

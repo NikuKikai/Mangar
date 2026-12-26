@@ -155,6 +155,7 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
             ZStack {
                 Self.panelBackground
                 panelContent(group.visiblePanel, geometry)
+                    .environment(\.dockEdge, geometry.edge)
                     .frame(width: geometry.panel.width, height: geometry.panel.height)
             }
             .frame(width: geometry.content.width, height: geometry.content.height)
@@ -183,6 +184,7 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
             ZStack {
                 Self.panelBackground
                 panelContent(group.visiblePanel, geometry)
+                    .environment(\.dockEdge, nil)
                     .frame(width: geometry.content.width, height: geometry.content.height)
             }
             .frame(width: geometry.content.width, height: geometry.content.height)

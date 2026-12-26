@@ -143,6 +143,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private let freeTransformResamplePipeline: MTLComputePipelineState
     private let freeTransformPackMaskPipeline: MTLComputePipelineState
     private let freeTransformResampleMaskPipeline: MTLComputePipelineState
+    private let bgraToRgbaPipeline: MTLComputePipelineState
     private let freeTransformPreviewPipeline: MTLRenderPipelineState
     private struct ActiveFreeTransform {
         var state: FreeTransformState
@@ -272,6 +273,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
               let freeTransformResample = library.makeFunction(name: "freeTransformResampleTile"),
               let freeTransformPackMask = library.makeFunction(name: "freeTransformPackMask"),
               let freeTransformResampleMask = library.makeFunction(name: "freeTransformResampleMask"),
+              let bgraToRgba = library.makeFunction(name: "bgraToRgbaTile"),
               let freeTransformPreviewFragment = library.makeFunction(name: "freeTransformPreviewFragment") else {
             throw RendererError.unavailable
         }
@@ -283,6 +285,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         self.freeTransformResamplePipeline = try device.makeComputePipelineState(function: freeTransformResample)
         self.freeTransformPackMaskPipeline = try device.makeComputePipelineState(function: freeTransformPackMask)
         self.freeTransformResampleMaskPipeline = try device.makeComputePipelineState(function: freeTransformResampleMask)
+        self.bgraToRgbaPipeline = try device.makeComputePipelineState(function: bgraToRgba)
         self.maskFillPipeline = try device.makeComputePipelineState(function: maskFill)
         let maskDescriptor = MTLRenderPipelineDescriptor()
         maskDescriptor.vertexFunction = vertex
@@ -2525,6 +2528,174 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         data.withUnsafeBytes { tex.replace(region: MTLRegionMake2D(0, 0, 256, 256), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 256 * key.target.bytesPerPixel) }
         tiles[key] = tex
         return tex
+    }
+
+    // MARK: - Copy / Paste / Merge
+
+    struct LayerClipboard {
+        var name: String
+        var tiles: [(x: Int, y: Int, version: GPUHistoryTile)]
+    }
+
+    func copyLayerOrSelection(layerID: UUID) -> LayerClipboard? {
+        guard let layer = page.layers.first(where: { $0.id == layerID }),
+              layer.kind == .paint else { return nil }
+        tileContents.synchronize()
+        resolveTileContentBounds()
+        let layerKeys = tileKeys.filter { $0.layerID == layerID && $0.target == .content }
+        guard !layerKeys.isEmpty else { return nil }
+
+        let layerSel = layerSelection(offset: layerOffset(layerID))
+        var result: [(x: Int, y: Int, version: GPUHistoryTile)] = []
+
+        if let layerSel {
+            guard let command = queue.makeCommandBuffer(),
+                  let encoder = command.makeComputeCommandEncoder() else { return nil }
+            encoder.setComputePipelineState(freeTransformPackPipeline)
+            let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
+            let threadgroups = MTLSize(width: 16, height: 16, depth: 1)
+            var maskedPairs: [(TileKey, MTLTexture)] = []
+            for key in layerKeys {
+                let tileRect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+                guard tileRect.intersects(layerSel.bounds),
+                      let srcTex = ensureTileLoaded(key) else { continue }
+                let selTex = layerSel.tiles[SelectionTileKey(x: key.x, y: key.y)] ?? emptyMask
+                let outTex = newTile(target: .content)
+                let dummyBase = newTile(target: .content)
+                var destOffset = SIMD2<Int32>(0, 0)
+                var hasSel: UInt32 = 1
+                encoder.setTexture(srcTex, index: 0)
+                encoder.setTexture(selTex, index: 1)
+                encoder.setTexture(outTex, index: 2)
+                encoder.setTexture(dummyBase, index: 3)
+                encoder.setBytes(&destOffset, length: MemoryLayout<SIMD2<Int32>>.stride, index: 0)
+                encoder.setBytes(&hasSel, length: MemoryLayout<UInt32>.stride, index: 1)
+                encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+                maskedPairs.append((key, outTex))
+            }
+            encoder.endEncoding()
+            command.commit()
+            command.waitUntilCompleted()
+            for (key, outTex) in maskedPairs {
+                let rect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+                result.append((key.x, key.y, GPUHistoryTile.captured(texture: outTex, target: .content, bounds: rect)))
+            }
+        } else {
+            for key in layerKeys {
+                if let version = gpuVersion(for: key) {
+                    result.append((key.x, key.y, version))
+                }
+            }
+        }
+        guard !result.isEmpty else { return nil }
+        return LayerClipboard(name: layer.name, tiles: result)
+    }
+
+    func pasteClipboard(_ clipboard: LayerClipboard, intoLayerID: UUID,
+                        beforeLayers: [LayerRecord], afterLayers: [LayerRecord],
+                        label: String) -> GPUTransactionCommand {
+        let patches = clipboard.tiles.map { item in
+            GPUTexturePatch(key: TileKey(layerID: intoLayerID, x: item.x, y: item.y, target: .content),
+                            before: nil, after: item.version)
+        }
+        return GPUTransactionCommand(label: label, beforeLayers: beforeLayers, afterLayers: afterLayers, patches: patches)
+    }
+
+    func mergeLayers(sourceIDs: Set<UUID>, into targetLayerID: UUID,
+                     beforeLayers: [LayerRecord], afterLayers: [LayerRecord],
+                     label: String) -> GPUTransactionCommand? {
+        tileContents.synchronize()
+        resolveTileContentBounds()
+        let savedPage = page
+        defer { page = savedPage }
+
+        // Collect all tile coordinates touched by the source layers.
+        var coords = Set<SelectionTileKey>()
+        var removedKeys = Set<TileKey>()
+        for key in tileKeys where sourceIDs.contains(key.layerID) {
+            removedKeys.insert(key)
+            if key.target == .content { coords.insert(SelectionTileKey(x: key.x, y: key.y)) }
+        }
+        for layer in savedPage.layers where sourceIDs.contains(layer.id) && savedPage.isEffectivelyVisible(layer.id) {
+            if layer.kind == .solidColor || layer.kind == .shape {
+                let rect = layer.kind == .solidColor
+                    ? (layer.solidBounds ?? savedPage.boundary.finiteRect ?? .null)
+                    : (layer.shape?.bounds ?? .null)
+                if !rect.isNull && !rect.isEmpty {
+                    let minTX = Int(floor(rect.minX / 256)), maxTX = Int(floor((rect.maxX - 1) / 256))
+                    let minTY = Int(floor(rect.minY / 256)), maxTY = Int(floor((rect.maxY - 1) / 256))
+                    if minTX <= maxTX && minTY <= maxTY {
+                        for ty in minTY...maxTY { for tx in minTX...maxTX { coords.insert(SelectionTileKey(x: tx, y: ty)) } }
+                    }
+                }
+            }
+        }
+
+        // Capture before versions for all removed tiles.
+        var beforeMap: [TileKey: GPUHistoryTile] = [:]
+        for key in removedKeys {
+            if let v = gpuVersion(for: key) { beforeMap[key] = v }
+        }
+
+        // Temporarily restrict page.layers to the source layers for GPU compositing.
+        var tempPage = savedPage
+        tempPage.layers = savedPage.layers.filter { sourceIDs.contains($0.id) }.map { layer in
+            var copy = layer
+            if let pid = copy.parentID, !sourceIDs.contains(pid) { copy.parentID = nil }
+            return copy
+        }
+        page = tempPage
+
+        let bgraDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 256, height: 256, mipmapped: false)
+        bgraDesc.storageMode = .private
+        bgraDesc.usage = [.renderTarget, .shaderRead]
+        guard let scratchBGRA = device.makeTexture(descriptor: bgraDesc) else { return nil }
+
+        let oldOrigin = renderOrigin, oldBounds = renderBounds
+        defer { renderOrigin = oldOrigin; renderBounds = oldBounds }
+
+        var mergedTiles: [TileKey: GPUHistoryTile] = [:]
+        let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
+        let threadgroups = MTLSize(width: 16, height: 16, depth: 1)
+
+        for coord in coords {
+            guard let command = queue.makeCommandBuffer() else { continue }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = scratchBGRA
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            pass.colorAttachments[0].storeAction = .store
+            render(pass: pass, commandBuffer: command,
+                   viewport: CGSize(width: 256, height: 256), zoom: 1, rotation: 0,
+                   includeChecker: false, pan: .zero,
+                   origin: SIMD2<Double>(Double(coord.x * 256), Double(coord.y * 256)))
+
+            let rgbaOut = newTile(target: .content)
+            if let compute = command.makeComputeCommandEncoder() {
+                compute.setComputePipelineState(bgraToRgbaPipeline)
+                compute.setTexture(scratchBGRA, index: 0)
+                compute.setTexture(rgbaOut, index: 1)
+                compute.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerGroup)
+                compute.endEncoding()
+            }
+            command.commit()
+            command.waitUntilCompleted()
+
+            let key = TileKey(layerID: targetLayerID, x: coord.x, y: coord.y, target: .content)
+            let rect = CGRect(x: CGFloat(coord.x * 256), y: CGFloat(coord.y * 256), width: 256, height: 256)
+            mergedTiles[key] = GPUHistoryTile.captured(texture: rgbaOut, target: .content, bounds: rect)
+        }
+
+        var patches: [GPUTexturePatch] = []
+        let allKeys = removedKeys.union(mergedTiles.keys)
+        for key in allKeys {
+            let before = beforeMap[key]
+            let after = mergedTiles[key]
+            if before != nil || after != nil {
+                patches.append(GPUTexturePatch(key: key, before: before, after: after))
+            }
+        }
+        return GPUTransactionCommand(label: label, beforeLayers: beforeLayers, afterLayers: afterLayers, patches: patches)
     }
 }
 

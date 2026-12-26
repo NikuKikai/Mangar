@@ -7,12 +7,18 @@ struct SlideSelectToolItem: Identifiable, Equatable {
     let icon: String
 }
 
-/// Tap activates the remembered tool; drag right to reveal tools and release to choose.
+enum SlideSelectDirection {
+    case trailing
+    case bottom
+}
+
+/// Tap activates the remembered tool; drag out (right or down) to reveal items and release to choose.
 struct SlideSelectToolControl: UIViewRepresentable {
     @AppStorage(AppLanguage.preferenceKey) private var interfaceLanguage = AppLanguage.system.rawValue
     let items: [SlideSelectToolItem]
     let currentID: String
     let selected: Bool
+    var direction: SlideSelectDirection = .trailing
     let activate: () -> Void
     let choose: (String) -> Void
 
@@ -22,7 +28,7 @@ struct SlideSelectToolControl: UIViewRepresentable {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        view.configure(items: items, currentID: currentID, selected: selected,
+        view.configure(items: items, currentID: currentID, selected: selected, direction: direction,
                        enabled: context.environment.isEnabled, activate: activate, choose: choose)
     }
     static func dismantleUIView(_ view: SlideSelectToolView, coordinator: ()) { view.close() }
@@ -33,6 +39,8 @@ final class SlideSelectToolView: UIControl, UIGestureRecognizerDelegate {
     private let indicator = UIView()
     private var items: [SlideSelectToolItem] = []
     private var currentID = ""
+    private var direction: SlideSelectDirection = .trailing
+    private var artwork = ControlSymbolArtwork.metrics(for: "pencil.tip")
     private var activate: (() -> Void)?
     private var choose: ((String) -> Void)?
     private var panel: UIView?
@@ -59,26 +67,41 @@ final class SlideSelectToolView: UIControl, UIGestureRecognizerDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(items: [SlideSelectToolItem], currentID: String, selected: Bool, enabled: Bool,
+    func configure(items: [SlideSelectToolItem], currentID: String, selected: Bool,
+                   direction: SlideSelectDirection = .trailing, enabled: Bool,
                    activate: @escaping () -> Void, choose: @escaping (String) -> Void) {
         if !enabled || (panel != nil && self.items != items) { close() }
         accessibilityHint = L10n.text("点按使用当前工具；向右滑动展开，移动到工具上松开选择")
         accessibilityCustomActions = [UIAccessibilityCustomAction(name: L10n.text("展开工具"), target: self, selector: #selector(accessibilityOpen))]
-        self.items = items; self.currentID = currentID
+        self.items = items; self.currentID = currentID; self.direction = direction
         self.activate = activate; self.choose = choose
         isSelected = selected; isEnabled = enabled
         let current = items.first { $0.id == currentID }
-        icon.image = UIImage(systemName: current?.icon ?? "pencil.tip",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)) ?? UIImage(systemName: "pencil.tip")
+        let symbolName = current?.icon ?? "pencil.tip"
+        if direction == .bottom {
+            artwork = ControlSymbolArtwork.metrics(for: symbolName)
+            icon.image = UIImage(systemName: symbolName,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: artwork.pointSize, weight: .regular))
+                ?? UIImage(systemName: "pencil.tip")
+        } else {
+            icon.image = UIImage(systemName: symbolName,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)) ?? UIImage(systemName: "pencil.tip")
+        }
         accessibilityLabel = current?.name ?? L10n.text("画笔")
         accessibilityTraits = selected ? [.button, .selected] : [.button]
+        setNeedsLayout()
         refreshAppearance()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        icon.frame = bounds
-        indicator.frame = CGRect(x: bounds.maxX - 3, y: (bounds.height - 7) / 2, width: 1, height: 7)
+        if direction == .bottom {
+            icon.frame = bounds.offsetBy(dx: artwork.offset.width, dy: artwork.offset.height - 1)
+            indicator.frame = CGRect(x: (bounds.width - 7) / 2, y: bounds.height - 3, width: 7, height: 1)
+        } else {
+            icon.frame = bounds
+            indicator.frame = CGRect(x: bounds.maxX - 3, y: (bounds.height - 7) / 2, width: 1, height: 7)
+        }
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -92,12 +115,14 @@ final class SlideSelectToolView: UIControl, UIGestureRecognizerDelegate {
         return true
     }
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        if touch.location(in: self).x > bounds.maxX + 4, !sliding {
+        let loc = touch.location(in: self)
+        let triggered = direction == .bottom ? (loc.y > bounds.maxY + 4) : (loc.x > bounds.maxX + 4)
+        if triggered, !sliding {
             sliding = true
             open()
         }
         updateHover(touch)
-        isHighlighted = bounds.contains(touch.location(in: self))
+        isHighlighted = bounds.contains(loc)
         refreshAppearance()
         return true
     }
@@ -130,8 +155,14 @@ final class SlideSelectToolView: UIControl, UIGestureRecognizerDelegate {
         let height = min(contentHeight, safe.height)
         popup.contentSize = CGSize(width: width, height: contentHeight)
         let current = CGFloat(items.firstIndex { $0.id == currentID } ?? 0)
-        popup.frame = CGRect(x: max(safe.minX, min(anchor.maxX + 4, safe.maxX - width)),
-            y: max(safe.minY, min(anchor.midY - 18 - current * 30, safe.maxY - height)), width: width, height: height)
+        if direction == .bottom {
+            popup.frame = CGRect(x: max(safe.minX, min(anchor.minX, safe.maxX - width)),
+                                 y: max(safe.minY, min(anchor.maxY + 4, safe.maxY - height)),
+                                 width: width, height: height)
+        } else {
+            popup.frame = CGRect(x: max(safe.minX, min(anchor.maxX + 4, safe.maxX - width)),
+                y: max(safe.minY, min(anchor.midY - 18 - current * 30, safe.maxY - height)), width: width, height: height)
+        }
         rows = items.enumerated().map { index, item in
             let row = ImmediateFeedbackButton(type: .custom)
             row.tag = index

@@ -549,6 +549,20 @@ private struct EditorWorkspace: View {
                 .help(L10n.text("transform.title"))
                 .accessibilityLabel(L10n.text("transform.title"))
                 .accessibilityAddTraits(session.freeTransform != nil ? [.isSelected] : [])
+                Button { session.copySelectionOrLayer() } label: {
+                    ControlSymbol(name: "doc.on.doc").compactIconTarget()
+                }
+                .disabled(!session.canCopy)
+                .keyboardShortcut("c", modifiers: [.command])
+                .help(L10n.text("edit.copy"))
+                .accessibilityLabel(L10n.text("edit.copy"))
+                Button { session.pasteClipboard() } label: {
+                    ControlSymbol(name: "doc.on.clipboard").compactIconTarget()
+                }
+                .disabled(!session.canPaste)
+                .keyboardShortcut("v", modifiers: [.command])
+                .help(L10n.text("edit.paste"))
+                .accessibilityLabel(L10n.text("edit.paste"))
             }
             Spacer(minLength: 8)
             if workspaceView == .canvas, session.hasSelection {
@@ -1022,6 +1036,27 @@ private struct EditorWorkspace: View {
                 .disabled(session.selectedLayerID == nil)
                 .help(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
                 .accessibilityLabel(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
+                SlideSelectToolControl(
+                    items: [
+                        SlideSelectToolItem(id: "default",
+                                            name: session.isDefaultMergeDown ? L10n.text("layer.merge.down") : L10n.text("layer.merge.selected"),
+                                            icon: "square.stack.3d.down.right"),
+                        SlideSelectToolItem(id: "visible",
+                                            name: L10n.text("layer.merge.visible"),
+                                            icon: "square.stack.3d.up"),
+                    ],
+                    currentID: "default",
+                    selected: false,
+                    direction: .bottom,
+                    activate: { session.mergeDefault() },
+                    choose: { id in
+                        if id == "visible" { session.mergeVisible() }
+                        else { session.mergeDefault() }
+                    }
+                )
+                .compactIconTarget()
+                .disabled(!session.canMergeDefault && !session.canMergeVisible)
+                .help(session.isDefaultMergeDown ? L10n.text("layer.merge.down") : L10n.text("layer.merge.selected"))
                 Spacer(minLength: 0)
                 Button(role: .destructive) { session.deleteSelectedLayer() } label: {
                     layerActionIcon("trash")

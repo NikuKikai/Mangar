@@ -37,6 +37,8 @@ final class EditorSession: ObservableObject {
     @Published var selectedTool: DrawingTool = .brush
     @Published var activeModifiers: Set<EditorModifier> = []
     @Published var freeTransform: FreeTransformState?
+    @Published private(set) var hasClipboard = false
+    private var clipboard: MetalCanvasRenderer.LayerClipboard?
     @Published var message: String?
     @Published var exportURL: URL?
     @Published private(set) var viewportRevision = 0
@@ -814,6 +816,138 @@ final class EditorSession: ObservableObject {
     func toggleSelectedLock() {
         guard let selectedLayerID else { return }
         toggleLock(selectedLayerID)
+    }
+
+    var canCopy: Bool {
+        freeTransform == nil && selectedLayer?.kind == .paint
+    }
+
+    var canPaste: Bool {
+        freeTransform == nil && hasClipboard
+    }
+
+    func copySelectionOrLayer() {
+        guard canCopy, let id = selectedLayerID else { return }
+        endStroke()
+        endLayerPropertyEdit()
+        if let copied = renderer.copyLayerOrSelection(layerID: id) {
+            clipboard = copied
+            hasClipboard = true
+        }
+    }
+
+    func pasteClipboard() {
+        guard canPaste, let clipboard else { return }
+        endStroke()
+        endLayerPropertyEdit()
+        let beforeLayers = page.layers
+        var afterLayers = page.layers
+        let newLayer: LayerRecord
+        let insertIndex: Int
+        if let selected = selectedLayer, let idx = afterLayers.firstIndex(where: { $0.id == selected.id }) {
+            let parentID = selected.kind == .folder ? selected.id : selected.parentID
+            newLayer = LayerRecord(name: clipboard.name + L10n.text(" 副本"), parentID: parentID)
+            insertIndex = selected.kind == .folder ? idx : idx + 1
+        } else {
+            newLayer = LayerRecord(name: clipboard.name + L10n.text(" 副本"))
+            insertIndex = afterLayers.count
+        }
+        afterLayers.insert(newLayer, at: min(insertIndex, afterLayers.count))
+        let transaction = renderer.pasteClipboard(clipboard, intoLayerID: newLayer.id,
+                                                  beforeLayers: beforeLayers, afterLayers: afterLayers,
+                                                  label: L10n.text("edit.paste"))
+        if perform(.gpuTransaction(transaction)) {
+            selectLayer(newLayer.id, shift: false, command: false)
+        }
+    }
+
+    private func mergeDownTarget(for id: UUID) -> LayerRecord? {
+        guard let idx = page.layers.firstIndex(where: { $0.id == id }) else { return nil }
+        let parentID = page.layers[idx].parentID
+        return page.layers.prefix(idx).last(where: { $0.parentID == parentID })
+    }
+
+    var isDefaultMergeDown: Bool {
+        selectedLayerIDs.count == 1 && selectedLayer?.kind != .folder
+    }
+
+    var canMergeDefault: Bool {
+        guard freeTransform == nil, !selectedLayerIDs.isEmpty else { return false }
+        if isDefaultMergeDown {
+            guard let id = selectedLayerID, !page.isEffectivelyLocked(id),
+                  let lower = mergeDownTarget(for: id), !page.isEffectivelyLocked(lower.id) else { return false }
+            return true
+        }
+        let ids = expandedLayerIDs(for: selectedLayerIDs)
+        return !ids.isEmpty && !ids.contains(where: { page.isEffectivelyLocked($0) })
+    }
+
+    var canMergeVisible: Bool {
+        guard freeTransform == nil else { return false }
+        let visible = page.layers.filter { page.isEffectivelyVisible($0.id) }
+        return visible.count >= 2 && !visible.contains(where: { page.isEffectivelyLocked($0.id) })
+    }
+
+    private func expandedLayerIDs(for requested: [UUID]) -> Set<UUID> {
+        var result = Set<UUID>()
+        for id in requested {
+            if let range = page.subtreeRange(of: id) {
+                for layer in page.layers[range] { result.insert(layer.id) }
+            } else {
+                result.insert(id)
+            }
+        }
+        return result
+    }
+
+    func mergeDefault() {
+        guard canMergeDefault else { return }
+        endStroke()
+        endLayerPropertyEdit()
+        let sourceIDs: Set<UUID>
+        let mergedName: String
+        let mergedParent: UUID?
+        let label: String
+        if isDefaultMergeDown, let id = selectedLayerID, let lower = mergeDownTarget(for: id) {
+            sourceIDs = expandedLayerIDs(for: [id, lower.id])
+            mergedName = lower.name
+            mergedParent = lower.parentID
+            label = L10n.text("layer.merge.down")
+        } else {
+            sourceIDs = expandedLayerIDs(for: selectedLayerIDs)
+            mergedName = selectedLayer?.name ?? L10n.text("layer.merge.selected")
+            mergedParent = selectedLayer?.parentID
+            label = L10n.text("layer.merge.selected")
+        }
+        commitMerge(sourceIDs: sourceIDs, name: mergedName, parentID: mergedParent, label: label)
+    }
+
+    func mergeVisible() {
+        guard canMergeVisible else { return }
+        endStroke()
+        endLayerPropertyEdit()
+        let visibleIDs = Set(page.layers.filter { page.isEffectivelyVisible($0.id) }.map(\.id))
+        commitMerge(sourceIDs: visibleIDs, name: L10n.text("layer.merge.visible"), parentID: nil, label: L10n.text("layer.merge.visible"))
+    }
+
+    private func commitMerge(sourceIDs: Set<UUID>, name: String, parentID: UUID?, label: String) {
+        let beforeLayers = page.layers
+        guard let highestIndex = beforeLayers.lastIndex(where: { sourceIDs.contains($0.id) }) else { return }
+        let resolvedParent = parentID.flatMap { sourceIDs.contains($0) ? nil : $0 }
+        let mergedLayer = LayerRecord(name: name, parentID: resolvedParent)
+        var afterLayers: [LayerRecord] = []
+        for (index, layer) in beforeLayers.enumerated() {
+            if index == highestIndex { afterLayers.append(mergedLayer) }
+            if !sourceIDs.contains(layer.id) { afterLayers.append(layer) }
+        }
+        guard let transaction = renderer.mergeLayers(sourceIDs: sourceIDs, into: mergedLayer.id,
+                                                     beforeLayers: beforeLayers, afterLayers: afterLayers,
+                                                     label: label) else { return }
+        let before = transaction.patches.compactMap(\.before)
+        if perform(.gpuTransaction(transaction)) {
+            selectLayer(mergedLayer.id, shift: false, command: false)
+            Task { await GPUHistoryArchiver.shared.enqueue(before) }
+        }
     }
 
     var canStartFreeTransform: Bool {

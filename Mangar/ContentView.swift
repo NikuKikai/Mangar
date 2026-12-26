@@ -909,7 +909,6 @@ private struct EditorWorkspace: View {
         .padding(.trailing,16)
         .frame(height:26)
         .background(Color.white.opacity(0.035))
-        .overlay(alignment:.top) { Rectangle().fill(Color.black).frame(height:0.5) }
         .disabled(!session.hasReversePage || session.referencesLoading)
     }
 

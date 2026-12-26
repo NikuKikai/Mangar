@@ -26,6 +26,8 @@ nonisolated struct DockPanelPolicy: Sendable {
     var canClose = true
     /// Grip-only header for narrow panels.
     var compactHeader = false
+    /// Top-center notch overlaid on the panel without adding header height.
+    var notchHeader = false
     var sideThickness: ClosedRange<CGFloat>
     var sideLength: ClosedRange<CGFloat>
     var stripThickness: ClosedRange<CGFloat>
@@ -36,6 +38,8 @@ nonisolated struct DockPanelPolicy: Sendable {
     var floatingSize: CGSize
     /// Corner radius applied to the floating corner diagonal to a snapped workspace corner.
     var snappedCornerRadius: CGFloat = 0
+    /// Workspace corners this panel may snap flush to when dragged near them.
+    var snappableCorners: Set<DockCorner> = Set(DockCorner.allCases)
 
     func thickness(side: Bool) -> ClosedRange<CGFloat> { side ? sideThickness : stripThickness }
     func length(side: Bool) -> ClosedRange<CGFloat> { side ? sideLength : stripLength }
@@ -68,13 +72,14 @@ extension WorkspacePanelID {
                                    floatingSize: CGSize(width: 240, height: 420))
         case .modifierKeys:
             let size = DockMetrics.modifierPanelSize
-            return DockPanelPolicy(edges: [.leading, .trailing, .bottom], canTab: false,
-                                   compactHeader: true,
+            return DockPanelPolicy(edges: [], canTab: false, sharesColumn: false,
+                                   notchHeader: true,
                                    sideThickness: size...size, sideLength: size...size,
                                    stripThickness: size...size, stripLength: size...size,
                                    defaultSideThickness: size, defaultStripThickness: size,
                                    floatingSize: CGSize(width: size, height: size),
-                                   snappedCornerRadius: 16)
+                                   snappedCornerRadius: 16,
+                                   snappableCorners: [.topLeading, .bottomLeading])
         }
     }
 }
@@ -108,7 +113,8 @@ nonisolated struct DockGroup: Codable, Equatable, Identifiable, Sendable {
 
     var visiblePanel: WorkspacePanelID { panels.contains(selected) ? selected : panels[0] }
     var compactHeader: Bool { panels.allSatisfy { $0.policy.compactHeader } }
-    var headerHeight: CGFloat { compactHeader ? DockMetrics.compactHeaderHeight : DockMetrics.headerHeight }
+    var notchHeader: Bool { panels.allSatisfy { $0.policy.notchHeader } }
+    var headerHeight: CGFloat { notchHeader ? 0 : (compactHeader ? DockMetrics.compactHeaderHeight : DockMetrics.headerHeight) }
 }
 
 nonisolated struct DockColumn: Codable, Equatable, Identifiable, Sendable {
@@ -453,9 +459,10 @@ nonisolated struct WorkspaceDockLayout: Codable, Equatable, Sendable {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    /// Keeps the frame inside the bounds, optionally snaps to near edges, and
+    /// Keeps the frame inside the bounds, optionally snaps to near edges/corners, and
     /// anchors it to the nearest corner.
-    static func placement(for frame: CGRect, in bounds: CGRect, snap: Bool = true) -> (corner: DockCorner, offset: CGSize, frame: CGRect) {
+    static func placement(for frame: CGRect, in bounds: CGRect, snap: Bool = true,
+                          snappableCorners: Set<DockCorner> = Set(DockCorner.allCases)) -> (corner: DockCorner, offset: CGSize, frame: CGRect) {
         var frame = frame
         frame.size.width = min(frame.width, bounds.width)
         frame.size.height = min(frame.height, bounds.height)
@@ -463,10 +470,20 @@ nonisolated struct WorkspaceDockLayout: Codable, Equatable, Sendable {
         frame.origin.y = min(max(frame.minY, bounds.minY), bounds.maxY - frame.height)
         if snap {
             let d = DockMetrics.snapDistance
-            if frame.minX - bounds.minX < d { frame.origin.x = bounds.minX }
-            else if bounds.maxX - frame.maxX < d { frame.origin.x = bounds.maxX - frame.width }
-            if frame.minY - bounds.minY < d { frame.origin.y = bounds.minY }
-            else if bounds.maxY - frame.maxY < d { frame.origin.y = bounds.maxY - frame.height }
+            let allowLeading = snappableCorners.contains(.topLeading) || snappableCorners.contains(.bottomLeading)
+            let allowTrailing = snappableCorners.contains(.topTrailing) || snappableCorners.contains(.bottomTrailing)
+            let nearLeading = allowLeading && (frame.minX - bounds.minX < d)
+            let nearTrailing = allowTrailing && (bounds.maxX - frame.maxX < d)
+            if nearLeading { frame.origin.x = bounds.minX }
+            else if nearTrailing { frame.origin.x = bounds.maxX - frame.width }
+            let allowTop = (nearLeading && snappableCorners.contains(.topLeading))
+                || (nearTrailing && snappableCorners.contains(.topTrailing))
+                || (!nearLeading && !nearTrailing && snappableCorners == Set(DockCorner.allCases))
+            let allowBottom = (nearLeading && snappableCorners.contains(.bottomLeading))
+                || (nearTrailing && snappableCorners.contains(.bottomTrailing))
+                || (!nearLeading && !nearTrailing && snappableCorners == Set(DockCorner.allCases))
+            if allowTop, frame.minY - bounds.minY < d { frame.origin.y = bounds.minY }
+            else if allowBottom, bounds.maxY - frame.maxY < d { frame.origin.y = bounds.maxY - frame.height }
         }
         let leading = frame.midX <= bounds.midX
         let top = frame.midY <= bounds.midY
@@ -832,7 +849,8 @@ extension WorkspaceDockLayout {
         guard Self.combinedPolicy(source.panels).canFloat else { return nil }
         let ghost = CGRect(x: point.x - grabOffset.width, y: point.y - grabOffset.height,
                            width: floatingSize.width, height: floatingSize.height)
-        let placement = Self.placement(for: ghost, in: geometry.bounds)
+        let snappable = source.panels.reduce(Set(DockCorner.allCases)) { $0.intersection($1.policy.snappableCorners) }
+        let placement = Self.placement(for: ghost, in: geometry.bounds, snappableCorners: snappable)
         return DockDropResolution(target: .float(placement.corner, offset: placement.offset, size: placement.frame.size),
                                   preview: placement.frame, indicator: nil)
     }

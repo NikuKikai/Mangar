@@ -10,8 +10,9 @@ enum DockLayoutChecks {
         let geometry = layout.geometry(in: bounds)
         let tools = geometry.groups.first { layout.group($0.id)?.panels == [.tools] }!
         precondition(tools.frame.width == 40 && tools.frame.minX == 0)
-        // The snapped modifier panel in the bottom-leading corner shortens the tool rail.
-        let modifierHeight = DockMetrics.modifierPanelSize + DockMetrics.compactHeaderHeight
+        // The snapped modifier panel in the bottom-leading corner shortens the tool rail
+        // without adding header height (its drag handle is an overlaid top-center notch).
+        let modifierHeight = DockMetrics.modifierPanelSize
         precondition(abs(tools.frame.maxY - (700 - modifierHeight)) < 0.001)
         precondition(geometry.canvas == CGRect(x: 41, y: 0, width: 1024 - 40 - 1 - 224 - 1, height: 700))
         let navigator = geometry.groups.first { layout.group($0.id)?.panels == [.navigator] }!
@@ -34,9 +35,19 @@ enum DockLayoutChecks {
         let toolChips = layout.indicators(for: source(layout, .tools), at: CGPoint(x: layers.content.midX, y: layers.content.midY), in: geometry)
         precondition(!toolChips.contains { if case .tab = $0.target { true } else { false } })
         precondition(!toolChips.contains { if case .split = $0.target { true } else { false } })
-        let modifierChips = layout.indicators(for: source(layout, .modifierKeys), at: .zero, in: geometry)
-        precondition(modifierChips.contains { $0.target == .column(.bottom, before: nil) })
-        precondition(!modifierChips.contains { $0.target == .column(.top, before: nil) })
+        let modifierSource = source(layout, .modifierKeys)
+        let modifierChips = layout.indicators(for: modifierSource, at: .zero, in: geometry)
+        precondition(modifierChips.isEmpty, "modifier keys never dock into columns or strips")
+        let modifierFloatSize = layout.floatingSize(for: modifierSource)
+        let modifierTopLeft = layout.resolveDrop(for: modifierSource, at: CGPoint(x: 20, y: 10),
+                                                 grabOffset: CGSize(width: 12, height: 6),
+                                                 floatingSize: modifierFloatSize, in: geometry)!
+        precondition(modifierTopLeft.target == .float(.topLeading, offset: .zero, size: modifierFloatSize))
+        let modifierRight = layout.resolveDrop(for: modifierSource, at: CGPoint(x: 1020 - modifierFloatSize.width, y: 10),
+                                               grabOffset: .zero, floatingSize: modifierFloatSize, in: geometry)!
+        if case .float(_, let offset, _) = modifierRight.target {
+            precondition(offset.width > 0 && offset.height > 0, "modifier keys do not snap to right corners")
+        } else { preconditionFailure("expected float") }
         let hoverLayers = layout.indicators(for: source(layout, .navigator), at: CGPoint(x: layers.content.midX, y: layers.content.midY), in: geometry)
         precondition(hoverLayers.contains { $0.target == .tab(layers.id) })
         precondition(hoverLayers.contains { $0.target == .split(layers.id, after: true) })

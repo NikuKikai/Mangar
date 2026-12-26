@@ -114,8 +114,15 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
                     }
                 }
 
-                // Resize dividers for docked columns & group splits.
+                // Resize dividers (and visible 1pt separators between stacked groups).
                 ForEach(Array(geometry.dividers.enumerated()), id: \.offset) { _, divider in
+                    if case .group = divider.kind {
+                        Self.separatorColor
+                            .frame(width: divider.dragsHorizontally ? DockMetrics.separator : divider.hit.width,
+                                   height: divider.dragsHorizontally ? divider.hit.height : DockMetrics.separator)
+                            .position(x: divider.hit.midX, y: divider.hit.midY)
+                            .allowsHitTesting(false)
+                    }
                     dividerHandle(divider, in: geometry)
                         .disabled(dockedDisabled)
                 }
@@ -170,7 +177,9 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
         let roundedCorners = snappedCorners(for: floating)
 
         VStack(spacing: 0) {
-            groupHeader(group, geometry: geometry, layoutGeometry: layoutGeometry, isFloating: true)
+            if !group.notchHeader {
+                groupHeader(group, geometry: geometry, layoutGeometry: layoutGeometry, isFloating: true)
+            }
             ZStack {
                 Self.panelBackground
                 panelContent(group.visiblePanel, geometry)
@@ -178,6 +187,11 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
             }
             .frame(width: geometry.content.width, height: geometry.content.height)
             .clipped()
+        }
+        .overlay(alignment: .top) {
+            if group.notchHeader {
+                notchDragHandle(group, geometry: geometry, layoutGeometry: layoutGeometry, isFloating: true)
+            }
         }
         .frame(width: geometry.frame.width, height: geometry.frame.height)
         .background(Self.panelBackground)
@@ -219,7 +233,8 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
     }
 
     private func snappedCorners(for floating: FloatingDockGroup) -> UIRectCorner {
-        guard floating.offset.width == 0 && floating.offset.height == 0 else { return [] }
+        guard floating.offset.width == 0 && floating.offset.height == 0,
+              floating.group.visiblePanel.policy.snappableCorners.contains(floating.corner) else { return [] }
         switch floating.corner {
         case .bottomLeading: return [.topRight]
         case .bottomTrailing: return [.topLeft]
@@ -231,6 +246,37 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
     // MARK: - Group header
 
     @ViewBuilder
+    private func notchDragHandle(_ group: DockGroup, geometry: DockGroupGeometry, layoutGeometry: DockGeometry, isFloating: Bool) -> some View {
+        let width: CGFloat = 36
+        let height: CGFloat = 14
+        let origin = CGPoint(x: geometry.frame.midX - width / 2, y: geometry.frame.minY)
+        ZStack {
+            UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6)
+                .fill(Self.headerBackground)
+            UnevenRoundedRectangle(bottomLeadingRadius: 6, bottomTrailingRadius: 6)
+                .stroke(Color.white.opacity(0.22), lineWidth: 1)
+            Capsule()
+                .fill(Color.white.opacity(0.38))
+                .frame(width: 18, height: 3)
+        }
+        .frame(width: width, height: height)
+        .overlay {
+            PencilDragHandle(
+                origin: origin,
+                onTap: isFloating ? { store.layout.bringToFront(group.id) } : nil,
+                onChanged: { start, current in
+                    handleDragChanged(source: DockDragSource(group: group.id, panels: group.panels, selected: group.visiblePanel, wholeGroup: true),
+                                      groupFrame: geometry.frame, layoutGeometry: layoutGeometry, start: start, current: current)
+                },
+                onEnded: { current in
+                    handleDragEnded(layoutGeometry: layoutGeometry, current: current)
+                }
+            )
+        }
+        .accessibilityLabel(group.visiblePanel.title)
+    }
+
+    @ViewBuilder
     private func groupHeader(_ group: DockGroup, geometry: DockGroupGeometry, layoutGeometry: DockGeometry, isFloating: Bool) -> some View {
         if group.compactHeader {
             ZStack {
@@ -240,13 +286,19 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
                     .frame(width: min(26, max(14, geometry.frame.width - 12)), height: 3.5)
             }
             .frame(width: geometry.header.width, height: geometry.header.height)
-            .contentShape(Rectangle())
-            .highPriorityGesture(groupDragGesture(
-                source: DockDragSource(group: group.id, panels: group.panels, selected: group.visiblePanel, wholeGroup: true),
-                groupFrame: geometry.frame,
-                layoutGeometry: layoutGeometry,
-                onTap: isFloating ? { store.layout.bringToFront(group.id) } : nil
-            ))
+            .overlay {
+                PencilDragHandle(
+                    origin: geometry.header.origin,
+                    onTap: isFloating ? { store.layout.bringToFront(group.id) } : nil,
+                    onChanged: { start, current in
+                        handleDragChanged(source: DockDragSource(group: group.id, panels: group.panels, selected: group.visiblePanel, wholeGroup: true),
+                                          groupFrame: geometry.frame, layoutGeometry: layoutGeometry, start: start, current: current)
+                    },
+                    onEnded: { current in
+                        handleDragEnded(layoutGeometry: layoutGeometry, current: current)
+                    }
+                )
+            }
             .accessibilityLabel(group.visiblePanel.title)
         } else {
             HStack(spacing: 0) {
@@ -259,26 +311,42 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
                         .padding(.horizontal, 8)
                         .frame(height: geometry.header.height)
                         .background(isSelected ? Self.panelBackground : Color.clear)
-                        .contentShape(Rectangle())
-                        .highPriorityGesture(groupDragGesture(
-                            source: DockDragSource(group: group.id, panels: [panel], selected: panel, wholeGroup: group.panels.count == 1),
-                            groupFrame: geometry.frame,
-                            layoutGeometry: layoutGeometry,
-                            onTap: {
-                                if isFloating { store.layout.bringToFront(group.id) }
-                                store.layout.select(panel, in: group.id)
+                        .overlay {
+                            GeometryReader { tabProxy in
+                                PencilDragHandle(
+                                    origin: tabProxy.frame(in: .named("workspaceDock")).origin,
+                                    onTap: {
+                                        if isFloating { store.layout.bringToFront(group.id) }
+                                        store.layout.select(panel, in: group.id)
+                                    },
+                                    onChanged: { start, current in
+                                        handleDragChanged(source: DockDragSource(group: group.id, panels: [panel], selected: panel, wholeGroup: group.panels.count == 1),
+                                                          groupFrame: geometry.frame, layoutGeometry: layoutGeometry, start: start, current: current)
+                                    },
+                                    onEnded: { current in
+                                        handleDragEnded(layoutGeometry: layoutGeometry, current: current)
+                                    }
+                                )
                             }
-                        ))
+                        }
                 }
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .highPriorityGesture(groupDragGesture(
-                        source: DockDragSource(group: group.id, panels: group.panels, selected: group.visiblePanel, wholeGroup: true),
-                        groupFrame: geometry.frame,
-                        layoutGeometry: layoutGeometry,
-                        onTap: isFloating ? { store.layout.bringToFront(group.id) } : nil
-                    ))
+                    .overlay {
+                        GeometryReader { barProxy in
+                            PencilDragHandle(
+                                origin: barProxy.frame(in: .named("workspaceDock")).origin,
+                                onTap: isFloating ? { store.layout.bringToFront(group.id) } : nil,
+                                onChanged: { start, current in
+                                    handleDragChanged(source: DockDragSource(group: group.id, panels: group.panels, selected: group.visiblePanel, wholeGroup: true),
+                                                      groupFrame: geometry.frame, layoutGeometry: layoutGeometry, start: start, current: current)
+                                },
+                                onEnded: { current in
+                                    handleDragEnded(layoutGeometry: layoutGeometry, current: current)
+                                }
+                            )
+                        }
+                    }
                 if group.visiblePanel.policy.canClose {
                     Button {
                         store.layout.hide(group.visiblePanel)
@@ -295,42 +363,34 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
             }
             .frame(width: geometry.header.width, height: geometry.header.height)
             .background(Self.headerBackground)
-            .overlay(alignment: .bottom) { Self.separatorColor.frame(height: 1) }
         }
     }
 
     // MARK: - Gestures
 
-    private func groupDragGesture(source: DockDragSource, groupFrame: CGRect, layoutGeometry: DockGeometry, onTap: (() -> Void)?) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named("workspaceDock"))
-            .onChanged { value in
-                let distance = hypot(value.translation.width, value.translation.height)
-                if drag == nil {
-                    guard distance >= 4 else { return }
-                    let floatingSize = store.layout.floatingSize(for: source)
-                    let grab = CGSize(
-                        width: min(max(value.startLocation.x - groupFrame.minX, 12), floatingSize.width - 12),
-                        height: min(max(value.startLocation.y - groupFrame.minY, 6), DockMetrics.headerHeight)
-                    )
-                    let resolution = store.layout.resolveDrop(for: source, at: value.location, grabOffset: grab, floatingSize: floatingSize, in: layoutGeometry)
-                    drag = ActiveDockDrag(source: source, point: value.location, grabOffset: grab, floatingSize: floatingSize, resolution: resolution)
-                } else if var current = drag {
-                    current.point = value.location
-                    current.resolution = store.layout.resolveDrop(for: current.source, at: value.location, grabOffset: current.grabOffset, floatingSize: current.floatingSize, in: layoutGeometry)
-                    drag = current
-                }
-            }
-            .onEnded { value in
-                guard let current = drag else {
-                    onTap?()
-                    return
-                }
-                let resolution = store.layout.resolveDrop(for: current.source, at: value.location, grabOffset: current.grabOffset, floatingSize: current.floatingSize, in: layoutGeometry)
-                drag = nil
-                if let target = resolution?.target {
-                    store.layout.move(current.source, to: target)
-                }
-            }
+    private func handleDragChanged(source: DockDragSource, groupFrame: CGRect, layoutGeometry: DockGeometry, start: CGPoint, current: CGPoint) {
+        if drag == nil {
+            let floatingSize = store.layout.floatingSize(for: source)
+            let grab = CGSize(
+                width: min(max(start.x - groupFrame.minX, 12), floatingSize.width - 12),
+                height: min(max(start.y - groupFrame.minY, 6), max(DockMetrics.headerHeight, 14))
+            )
+            let resolution = store.layout.resolveDrop(for: source, at: current, grabOffset: grab, floatingSize: floatingSize, in: layoutGeometry)
+            drag = ActiveDockDrag(source: source, point: current, grabOffset: grab, floatingSize: floatingSize, resolution: resolution)
+        } else if var active = drag {
+            active.point = current
+            active.resolution = store.layout.resolveDrop(for: active.source, at: current, grabOffset: active.grabOffset, floatingSize: active.floatingSize, in: layoutGeometry)
+            drag = active
+        }
+    }
+
+    private func handleDragEnded(layoutGeometry: DockGeometry, current: CGPoint) {
+        guard let active = drag else { return }
+        let resolution = store.layout.resolveDrop(for: active.source, at: current, grabOffset: active.grabOffset, floatingSize: active.floatingSize, in: layoutGeometry)
+        drag = nil
+        if let target = resolution?.target {
+            store.layout.move(active.source, to: target)
+        }
     }
 
     private func dividerHandle(_ divider: DockDivider, in geometry: DockGeometry) -> some View {
@@ -443,6 +503,66 @@ struct WorkspaceDockView<CanvasContent: View, PanelContent: View>: View {
         case .edge(.top): Image(systemName: "rectangle.topthird.inset.filled")
         case .edge(.bottom): Image(systemName: "rectangle.bottomthird.inset.filled")
         case .tab: Image(systemName: "square.stack")
+        }
+    }
+}
+
+/// Captures Apple Pencil-only pan gestures for panel dragging while still
+/// allowing finger or Pencil taps (e.g. switching tabs).
+private struct PencilDragHandle: UIViewRepresentable {
+    let origin: CGPoint
+    let onTap: (() -> Void)?
+    let onChanged: (CGPoint, CGPoint) -> Void
+    let onEnded: (CGPoint) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
+        tap.require(toFail: pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject {
+        var parent: PencilDragHandle
+        private var startPoint: CGPoint = .zero
+
+        init(parent: PencilDragHandle) { self.parent = parent }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            if recognizer.state == .ended { parent.onTap?() }
+        }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            guard let view = recognizer.view else { return }
+            switch recognizer.state {
+            case .began:
+                let local = recognizer.location(in: view)
+                startPoint = CGPoint(x: parent.origin.x + local.x, y: parent.origin.y + local.y)
+                parent.onChanged(startPoint, startPoint)
+            case .changed:
+                let t = recognizer.translation(in: view)
+                let current = CGPoint(x: startPoint.x + t.x, y: startPoint.y + t.y)
+                parent.onChanged(startPoint, current)
+            case .ended, .cancelled, .failed:
+                let t = recognizer.translation(in: view)
+                let current = CGPoint(x: startPoint.x + t.x, y: startPoint.y + t.y)
+                parent.onEnded(current)
+            default:
+                break
+            }
         }
     }
 }

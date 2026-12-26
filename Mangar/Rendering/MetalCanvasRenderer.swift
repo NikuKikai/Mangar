@@ -1526,7 +1526,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             let offset=activeLayerOffsets[layer.id] ?? .zero
             visibleKeys.formUnion(logicalIndex.query(renderBounds.offsetBy(dx:-offset.x,dy:-offset.y)).filter { $0.layerID == layer.id })
         }
-        if zoom > 0.5 { ensureResident(visibleKeys) }
+        if zoom > 0.5 || previewStrokeID != nil { ensureResident(visibleKeys) }
         let screenSelection = includeChecker ? renderSelectionMask(command:commandBuffer,viewport:viewport,zoom:zoom,rotation:rotation,pan:pan) : nil
         if includeChecker { selectionMaskTarget = screenSelection }
         let inspectingSelection = includeChecker && showsSelectionTint && selection != nil
@@ -1645,6 +1645,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
                     guard let data = try archive.read(key) else { return nil }
                     let texture = newTile(target:key.target)
                     data.withUnsafeBytes { texture.replace(region:MTLRegionMake2D(0,0,256,256),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:256*key.target.bytesPerPixel) }
+                    if level == 0 { tiles[key] = texture }
                     return texture
                 } catch { reportStorageError(error); return nil }
             }

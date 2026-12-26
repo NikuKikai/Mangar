@@ -1163,6 +1163,17 @@ private struct EditorWorkspace: View {
                 .accessibilityLabel(L10n.text("蓝色预览所选缩略图"))
                 .accessibilityValue(session.showsTargetTint ? L10n.text("已启用") : L10n.text("未启用"))
                 .accessibilityAddTraits(session.showsTargetTint ? .isSelected : [])
+                Button { session.toggleSelectedClipping() } label: {
+                    ClippingMaskIcon()
+                        .compactIconTarget()
+                        .foregroundStyle(session.isSelectedClipped ? Color.blue : Color.primary)
+                        .background(session.isSelectedClipped ? Color.blue.opacity(0.25) : .clear)
+                }
+                .disabled(!session.canToggleClipping)
+                .keyboardShortcut("g", modifiers: [.command, .option])
+                .help(L10n.text("layer.clippingMask"))
+                .accessibilityLabel(L10n.text("layer.clippingMask"))
+                .accessibilityAddTraits(session.isSelectedClipped ? .isSelected : [])
                 if session.supportsParallax {
                     ScrubbableToggleButton(icon:"square.3.layers.3d",label:L10n.text("图层视差"),
                         isOn:session.selectedParallaxEnabled,value:Double(session.selectedEffectiveZ),
@@ -1294,7 +1305,8 @@ private struct EditorWorkspace: View {
             }
             .accessibilityLabel(layer.isVisible ? L10n.text("隐藏图层") : L10n.text("显示图层"))
             GeometryReader { geometry in
-                let inset = CGFloat(1 + entry.depth * 10)
+                let clipIndent: CGFloat = layer.isClippedToBelow ? 10 : 0
+                let inset = CGFloat(1 + entry.depth * 10) + clipIndent
                 let trailingWidth: CGFloat = layer.isLocked ? 42 : 21
                 let contentWidth = max(0, geometry.size.width - inset - 1 - trailingWidth)
                 let textWidth = max(0, contentWidth - 26 - (layer.hasMask ? 26 : 0))
@@ -1450,6 +1462,15 @@ private struct EditorWorkspace: View {
         .overlay(alignment: .leading) {
             layerTreeGuides(entry)
                 .allowsHitTesting(false)
+        }
+        .overlay(alignment: .leading) {
+            if layer.isClippedToBelow {
+                Image(systemName: "arrow.turn.left.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(session.page.clippingBaseID(for: layer.id) != nil ? Color.primary.opacity(0.85) : Color.secondary.opacity(0.35))
+                    .offset(x: CGFloat(25 + entry.depth * 10))
+                    .allowsHitTesting(false)
+            }
         }
         .overlay(alignment: .leading) {
             if layer.id == session.selectedLayerID {
@@ -2075,6 +2096,23 @@ private struct ClearCanvasIcon: View {
                                          y: center.y + sin(angle) * 7))
             }
             context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        }
+    }
+}
+
+/// Clipping Mask icon: two overlapping squares with their clipped intersection filled.
+private struct ClippingMaskIcon: View {
+    var body: some View {
+        Canvas { context, size in
+            let cx = size.width / 2, cy = size.height / 2
+            let s: CGFloat = 8.0
+            let shift: CGFloat = 2.0
+            let bottomLeft = CGRect(x: cx - s / 2 - shift, y: cy - s / 2 + shift, width: s, height: s)
+            let topRight = CGRect(x: cx - s / 2 + shift, y: cy - s / 2 - shift, width: s, height: s)
+            let overlap = bottomLeft.intersection(topRight)
+            context.fill(Path(overlap), with: .foreground)
+            context.stroke(Path(bottomLeft), with: .foreground, lineWidth: 1.05)
+            context.stroke(Path(topRight), with: .foreground, style: StrokeStyle(lineWidth: 1.05, dash: [2.0, 1.5]))
         }
     }
 }

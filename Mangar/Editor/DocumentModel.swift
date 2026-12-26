@@ -86,6 +86,7 @@ struct LayerRecord: Codable, Identifiable, Equatable {
     var hasMask: Bool = false
     var isLocked: Bool = false
     var isAlphaLocked: Bool = false
+    var isClippedToBelow: Bool = false
     var shape: LayerShape? = nil
     var solidColor: ShapeColor? = nil
     var solidBounds: CGRect? = nil
@@ -93,7 +94,7 @@ struct LayerRecord: Codable, Identifiable, Equatable {
 
 extension LayerRecord {
     private enum CodingKeys: String, CodingKey {
-        case id, name, kind, parentID, isVisible, opacity, z, isParallaxEnabled, blendMode, tone, curves, hasMask, isLocked, isAlphaLocked, shape, solidColor, solidBounds
+        case id, name, kind, parentID, isVisible, opacity, z, isParallaxEnabled, blendMode, tone, curves, hasMask, isLocked, isAlphaLocked, isClippedToBelow, shape, solidColor, solidBounds
     }
 
     private enum LegacyKeys: String, CodingKey { case paperBounds }
@@ -117,6 +118,7 @@ extension LayerRecord {
         hasMask = try values.decodeIfPresent(Bool.self, forKey: .hasMask) ?? false
         isLocked = try values.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         isAlphaLocked = try values.decodeIfPresent(Bool.self, forKey: .isAlphaLocked) ?? false
+        isClippedToBelow = try values.decodeIfPresent(Bool.self, forKey: .isClippedToBelow) ?? false
         shape = try values.decodeIfPresent(LayerShape.self, forKey: .shape)
         solidColor = try values.decodeIfPresent(ShapeColor.self, forKey: .solidColor)
         solidBounds = try values.decodeIfPresent(CGRect.self, forKey: .solidBounds)
@@ -181,11 +183,19 @@ struct PageRecord: Codable, Identifiable, Equatable {
         return false
     }
 
+    func clippingBaseID(for id: UUID) -> UUID? {
+        guard let index = layers.firstIndex(where: { $0.id == id }),
+              layers[index].isClippedToBelow else { return nil }
+        let parentID = layers[index].parentID
+        return layers.prefix(index).last(where: { $0.parentID == parentID && !$0.isClippedToBelow })?.id
+    }
+
     func isEffectivelyVisible(_ id: UUID) -> Bool {
         var current: UUID? = id
         var visited = Set<UUID>()
         while let layerID = current, visited.insert(layerID).inserted {
             guard let layer = layers.first(where: { $0.id == layerID }), layer.isVisible else { return false }
+            if let baseID = clippingBaseID(for: layerID), !isEffectivelyVisible(baseID) { return false }
             current = layer.parentID
         }
         return current == nil

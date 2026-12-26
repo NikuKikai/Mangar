@@ -1531,7 +1531,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         if includeChecker { selectionMaskTarget = screenSelection }
         let inspectingSelection = includeChecker && showsSelectionTint && selection != nil
         let tintID = includeChecker ? viewportTintLayerID : nil
-        let needsCompositing = !inspectingSelection && (activeFreeTransform != nil || tintID != nil || page.layers.contains { $0.hasMask || $0.opacity != 1 || $0.blendMode != .normal || $0.tone?.isEnabled == true || $0.curves?.isEnabled == true })
+        let needsCompositing = !inspectingSelection && (activeFreeTransform != nil || tintID != nil || page.layers.contains { $0.hasMask || $0.isClippedToBelow || $0.opacity != 1 || $0.blendMode != .normal || $0.tone?.isEnabled == true || $0.curves?.isEnabled == true })
         let composite = needsCompositing ? composeGroup(parentID: nil, depth: 0,
             commandBuffer: commandBuffer, viewport: viewport, zoom: zoom,
             rotation: rotation, pan: pan, tintLayerID: tintID, tintTarget: viewportTintTarget) : nil
@@ -1714,7 +1714,8 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private func composeGroup(parentID: UUID?, depth: Int, commandBuffer: MTLCommandBuffer,
                               viewport: CGSize, zoom: Float, rotation: Float,
                               pan: SIMD2<Float>, tintLayerID: UUID? = nil,
-                              tintTarget: LayerEditTarget = .content) -> MTLTexture? {
+                              tintTarget: LayerEditTarget = .content,
+                              onlyLayerID: UUID? = nil) -> MTLTexture? {
         let width = max(1, Int(viewport.width)), height = max(1, Int(viewport.height))
         let target: MTLTexture
         if let cached = groupTargets[depth], cached.width == width, cached.height == height {
@@ -1740,6 +1741,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             let result = commandBuffer.makeRenderCommandEncoder(descriptor: pass)
             result?.setRenderPipelineState(layerCompositePipeline)
             result?.setFragmentTexture(fullMask, index: 2)
+            result?.setFragmentTexture(fullMask, index: 4)
             if let currentBackdrop { result?.setFragmentTexture(currentBackdrop, index: 1) }
             // Later segments must retain layers rendered before an isolated child.
             pass.colorAttachments[0].loadAction = .load
@@ -1767,8 +1769,46 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         }
         encoder = startEncoder()
         guard encoder != nil else { return nil }
-        for layer in page.layers where tintLayerID.map({ layer.id == $0 }) ??
-            (layer.parentID == parentID && layer.isVisible && layer.opacity > 0) {
+        let siblings = page.layers.filter { layer in
+            if let onlyLayerID { return layer.id == onlyLayerID }
+            return tintLayerID.map({ layer.id == $0 }) ?? (layer.parentID == parentID && layer.isVisible && layer.opacity > 0)
+        }
+        var activeClipBase: MTLTexture?
+        for (siblingIndex, layer) in siblings.enumerated() {
+            if onlyLayerID == nil, tintLayerID == nil {
+                if !layer.isClippedToBelow {
+                    let hasClippedAbove = siblings.dropFirst(siblingIndex + 1).prefix(while: { $0.isClippedToBelow }).isEmpty == false
+                    if hasClippedAbove {
+                        encoder?.endEncoding()
+                        guard let baseTex = composeGroup(parentID: parentID, depth: depth + 1,
+                                                         commandBuffer: commandBuffer, viewport: viewport,
+                                                         zoom: zoom, rotation: rotation, pan: pan,
+                                                         onlyLayerID: layer.id) else { return nil }
+                        let copyDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+                        copyDesc.storageMode = .private
+                        copyDesc.usage = [.shaderRead]
+                        guard let savedBase = device.makeTexture(descriptor: copyDesc),
+                              let blit = commandBuffer.makeBlitCommandEncoder() else { return nil }
+                        blit.copy(from: baseTex, to: savedBase)
+                        blit.endEncoding()
+                        activeClipBase = savedBase
+                        encoder = startEncoder()
+                        guard prepareBackdrop(), let encoder else { return nil }
+                        var baseUniforms = LayerCompositeUniforms(opacity: 1, mode: 0)
+                        var screen = QuadUniforms(origin: .zero, size: vp, viewport: vp, zoom: 1, rotation: 0, pan: .zero)
+                        encoder.setVertexBytes(&screen, length: MemoryLayout<QuadUniforms>.stride, index: 0)
+                        encoder.setFragmentBytes(&baseUniforms, length: MemoryLayout<LayerCompositeUniforms>.stride, index: 0)
+                        encoder.setFragmentTexture(savedBase, index: 0)
+                        encoder.setFragmentTexture(fullMask, index: 2)
+                        encoder.setFragmentTexture(fullMask, index: 3)
+                        encoder.setFragmentTexture(fullMask, index: 4)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                        continue
+                    } else {
+                        activeClipBase = nil
+                    }
+                }
+            }
             let tinted = layer.id == tintLayerID
             let maskPreview = tinted && tintTarget == .mask && layer.hasMask
             let applyMask = layer.hasMask && (!tinted || maskPreview)
@@ -1782,10 +1822,12 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             }
             guard prepareBackdrop() else { return nil }
             encoder?.setFragmentTexture(layerMask ?? fullMask, index: 2)
+            let applyClip = onlyLayerID == nil && tintLayerID == nil && layer.isClippedToBelow && activeClipBase != nil
+            encoder?.setFragmentTexture(applyClip ? (activeClipBase ?? fullMask) : fullMask, index: 4)
             var uniforms = LayerCompositeUniforms(opacity: tinted ? 1 : Float(layer.opacity),
                 mode: tinted ? 0 : layer.blendMode.shaderIndex)
-            // Bit 0 applies a mask; bit 1 displays raw alpha as blue.
-            uniforms.padding = (applyMask ? 1 : 0) | (tinted ? 2 : 0)
+            // Bit 0 applies a mask; bit 1 displays raw alpha as blue; bit 3 applies clipping base alpha.
+            uniforms.padding = (applyMask ? 1 : 0) | (tinted ? 2 : 0) | (applyClip ? 8 : 0)
             if let effect = layer.curves, effect.isEnabled && !tinted {
                 uniforms.padding |= 4
                 encoder?.setFragmentTexture(curveTexture(effect, layerID: layer.id), index: 3)

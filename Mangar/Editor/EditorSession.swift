@@ -844,6 +844,27 @@ final class EditorSession: ObservableObject {
         perform(.replaceLayerStack(updated))
     }
 
+    var canToggleClipping: Bool {
+        !selectedLayerIDs.isEmpty
+    }
+
+    var isSelectedClipped: Bool {
+        let targets = selectedLayerIDs.compactMap { id in page.layers.first(where: { $0.id == id }) }
+        return !targets.isEmpty && targets.allSatisfy(\.isClippedToBelow)
+    }
+
+    func toggleSelectedClipping() {
+        let targets = selectedLayerIDs
+        guard !targets.isEmpty else { return }
+        let clip = !isSelectedClipped
+        cancelStroke()
+        var updated = page.layers
+        for index in updated.indices where targets.contains(updated[index].id) {
+            updated[index].isClippedToBelow = clip
+        }
+        perform(.replaceLayerStack(updated))
+    }
+
     var canCopy: Bool {
         freeTransform == nil && selectedLayer?.kind == .paint
     }

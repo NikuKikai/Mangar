@@ -9376,6 +9376,29 @@
           }
         }
       }
+    },
+    "layer.clippingMask": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪贴到下方图层"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clip to Layer Below"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下のレイヤーでクリッピング"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

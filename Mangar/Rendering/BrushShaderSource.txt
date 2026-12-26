@@ -375,6 +375,7 @@ fragment LayerCompositeOutput layerCompositeFragment(
     QuadOutput in [[stage_in]], texture2d<float> tile [[texture(0)]],
     texture2d<float, access::read> layerMask [[texture(2)]],
     texture2d<float> curves [[texture(3)]],
+    texture2d<float, access::read> clipBase [[texture(4)]],
     constant LayerCompositeUniforms &u [[buffer(0)]],
     float4 destination [[color(0), raster_order_group(0)]]) {
     if (any(in.canvasPosition < in.bounds.xy) || any(in.canvasPosition >= in.bounds.zw)) discard_fragment();
@@ -383,6 +384,7 @@ fragment LayerCompositeOutput layerCompositeFragment(
     source = applyLayerCurve(source, curves, u.padding);
     source = applyLayerTone(source, in.position.xy, u);
     if ((u.padding & 1u) != 0) source *= layerMask.read(uint2(in.position.xy)).r;
+    if ((u.padding & 8u) != 0) source *= clipBase.read(uint2(in.position.xy)).a;
     if ((u.padding & 2u) != 0) source.rgb = float3(0.10, 0.45, 1.0) * source.a;
     return { compositeLayerColor(source, destination, u) };
 }
@@ -393,6 +395,7 @@ fragment float4 layerCompositeFallbackFragment(
     texture2d<float> backdrop [[texture(1)]],
     texture2d<float, access::read> layerMask [[texture(2)]],
     texture2d<float> curves [[texture(3)]],
+    texture2d<float, access::read> clipBase [[texture(4)]],
     constant LayerCompositeUniforms &u [[buffer(0)]]) {
     if (any(in.canvasPosition < in.bounds.xy) || any(in.canvasPosition >= in.bounds.zw)) discard_fragment();
     constexpr sampler samplerNearest(coord::normalized, address::clamp_to_edge, filter::nearest);
@@ -400,6 +403,7 @@ fragment float4 layerCompositeFallbackFragment(
     source = applyLayerCurve(source, curves, u.padding);
     source = applyLayerTone(source, in.position.xy, u);
     if ((u.padding & 1u) != 0) source *= layerMask.read(uint2(in.position.xy)).r;
+    if ((u.padding & 8u) != 0) source *= clipBase.read(uint2(in.position.xy)).a;
     if ((u.padding & 2u) != 0) source.rgb = float3(0.10, 0.45, 1.0) * source.a;
     return compositeLayerColor(source, backdrop.read(uint2(in.position.xy)), u);
 }

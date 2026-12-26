@@ -84,6 +84,8 @@ struct QuadUniforms {
     float rotation;
     float2 pan;
     float4 bounds;
+    float flipX;
+    float3 padding;
 };
 
 struct QuadOutput {
@@ -106,6 +108,9 @@ vertex QuadOutput tileVertex(uint vertexID [[vertex_id]],
     float s = sin(u.rotation);
     float2 screen = float2(scaled.x * c - scaled.y * s,
                            scaled.x * s + scaled.y * c) + u.pan;
+    if (u.flipX != 0.0) {
+        screen.x = u.viewport.x - screen.x;
+    }
     float2 clip = float2(screen.x / u.viewport.x * 2.0 - 1.0,
                          1.0 - screen.y / u.viewport.y * 2.0);
     return { float4(clip, 0, 1), uv, canvasPosition, u.bounds };

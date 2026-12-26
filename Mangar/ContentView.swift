@@ -1080,6 +1080,16 @@ private struct EditorWorkspace: View {
                 .disabled(session.selectedLayerID == nil)
                 .help(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
                 .accessibilityLabel(session.selectedLockActionWillLock ? L10n.text("锁定所选图层") : L10n.text("解锁所选图层"))
+                Button { session.toggleSelectedAlphaLock() } label: {
+                    AlphaLockIcon()
+                        .compactIconTarget()
+                        .foregroundStyle(session.isSelectedAlphaLocked ? Color.blue : Color.primary)
+                        .background(session.isSelectedAlphaLocked ? Color.blue.opacity(0.25) : .clear)
+                }
+                .disabled(!session.canToggleAlphaLock)
+                .help(L10n.text("layer.alphaLock"))
+                .accessibilityLabel(L10n.text("layer.alphaLock"))
+                .accessibilityAddTraits(session.isSelectedAlphaLocked ? .isSelected : [])
                 SlideActionButton(
                     icon: "square.stack.3d.down.right",
                     label: session.isDefaultMergeDown ? L10n.text("layer.merge.down") : L10n.text("layer.merge.selected"),
@@ -1372,6 +1382,13 @@ private struct EditorWorkspace: View {
                                         change:{ session.previewLayerZ($0) },
                                         end:{ session.endLayerPropertyEdit(commit:$0) })
                                         .frame(width:26)
+                                }
+                                if layer.isAlphaLocked {
+                                    AlphaLockIcon(compact: true)
+                                        .foregroundStyle(.white.opacity(0.75))
+                                        .frame(width: 12, height: 14)
+                                        .accessibilityLabel(L10n.text("layer.alphaLock"))
+                                        .allowsHitTesting(false)
                                 }
                                 if layer.curves?.isEnabled == true {
                                     Image(systemName: "chart.xyaxis.line").font(.system(size: 9))
@@ -2058,6 +2075,50 @@ private struct ClearCanvasIcon: View {
                                          y: center.y + sin(angle) * 7))
             }
             context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+        }
+    }
+}
+
+/// Alpha Lock icon: 3x3 checkerboard with a minimal padlock badge in the bottom-right corner.
+private struct AlphaLockIcon: View {
+    var compact = false
+    var body: some View {
+        Canvas { context, size in
+            let side = compact ? min(size.width, size.height) - 2 : 12.0
+            let ox = (size.width - side) / 2
+            let oy = (size.height - side) / 2
+            let cell = side / 3
+            let gridRect = CGRect(x: ox, y: oy, width: side, height: side)
+
+            // 3x3 checkerboard cells
+            for row in 0..<3 {
+                for col in 0..<3 where (row + col).isMultiple(of: 2) {
+                    let r = CGRect(x: ox + CGFloat(col) * cell, y: oy + CGFloat(row) * cell, width: cell, height: cell)
+                    context.fill(Path(r), with: .foreground)
+                }
+            }
+            context.stroke(Path(gridRect), with: .foreground, lineWidth: compact ? 0.75 : 0.9)
+
+            // Minimal padlock in bottom-right corner
+            let lockW = compact ? 4.4 : 5.4
+            let lockH = compact ? 3.4 : 4.2
+            let shackleR = lockW * 0.30
+            let lx = gridRect.maxX - lockW + (compact ? 0.8 : 1.4)
+            let ly = gridRect.maxY - lockH + (compact ? 0.8 : 1.4)
+
+            // Subtle dark cutout behind the lock for legibility
+            let cutout = CGRect(x: lx - 1.1, y: ly - shackleR - 1.4, width: lockW + 2.2, height: lockH + shackleR + 2.5)
+            context.fill(Path(roundedRect: cutout, cornerRadius: 1.5), with: .color(Color(red: 0.15, green: 0.16, blue: 0.17)))
+
+            // Shackle arch
+            var shackle = Path()
+            shackle.addArc(center: CGPoint(x: lx + lockW / 2, y: ly),
+                           radius: shackleR, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            context.stroke(shackle, with: .foreground, style: StrokeStyle(lineWidth: compact ? 0.9 : 1.15, lineCap: .round))
+
+            // Solid lock body
+            let bodyRect = CGRect(x: lx, y: ly, width: lockW, height: lockH)
+            context.fill(Path(roundedRect: bodyRect, cornerRadius: 0.8), with: .foreground)
         }
     }
 }

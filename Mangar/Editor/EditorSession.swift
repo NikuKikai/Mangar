@@ -355,7 +355,8 @@ final class EditorSession: ObservableObject {
         activeStroke = StrokeCommand(canvasOffset: renderer.layerOffset(selectedLayerID), tipAssets: assets, resourceRevision: BrushRecipe(configuration).revision, definition: definition, layerID: selectedLayerID,
             samples: [sample(point, pressure, time: 0, altitude: altitude, azimuth: azimuth)],
             brush: configuration, seed: UInt64.random(in: 1...UInt64.max),
-            tool: usesTransparentColor ? .eraser : selectedTool, target: selectedEditTarget)
+            tool: usesTransparentColor ? .eraser : selectedTool, target: selectedEditTarget,
+            alphaLocked: selectedEditTarget == .content && (selectedLayer?.isAlphaLocked == true))
         renderer.preview(activeStroke!)
         if definition.timeRate > 0 {
             inkClock.onTick = { [weak self] time in self?.appendContinuousInk(at: time) }
@@ -816,6 +817,31 @@ final class EditorSession: ObservableObject {
     func toggleSelectedLock() {
         guard let selectedLayerID else { return }
         toggleLock(selectedLayerID)
+    }
+
+    var canToggleAlphaLock: Bool {
+        selectedLayerIDs.contains { id in
+            page.layers.first(where: { $0.id == id })?.kind == .paint
+        }
+    }
+
+    var isSelectedAlphaLocked: Bool {
+        let paints = selectedLayerIDs.compactMap { id in page.layers.first(where: { $0.id == id && $0.kind == .paint }) }
+        return !paints.isEmpty && paints.allSatisfy(\.isAlphaLocked)
+    }
+
+    func toggleSelectedAlphaLock() {
+        let targets = selectedLayerIDs.filter { id in
+            page.layers.first(where: { $0.id == id })?.kind == .paint
+        }
+        guard !targets.isEmpty else { return }
+        let lock = !isSelectedAlphaLocked
+        cancelStroke()
+        var updated = page.layers
+        for index in updated.indices where targets.contains(updated[index].id) {
+            updated[index].isAlphaLocked = lock
+        }
+        perform(.replaceLayerStack(updated))
     }
 
     var canCopy: Bool {

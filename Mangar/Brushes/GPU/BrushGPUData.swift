@@ -49,6 +49,6 @@ struct BrushGPUUniforms {
         images = SIMD4(UInt32(stroke.tipAssets?.count ?? 0), tip.sequence.rawValue, 0, 0)
         ink = SIMD4(Float(d.deposition.rawValue), 0, 0, 0)
         modes = SIMD4(stroke.tool == .eraser ? 1 : 0, stroke.target == .mask ? 1 : 0,
-                      d.binary ? 1 : 0, UInt32(capacity))
+                      (d.binary ? 1 : 0) | (stroke.alphaLocked ? 2 : 0), UInt32(capacity))
     }
 }

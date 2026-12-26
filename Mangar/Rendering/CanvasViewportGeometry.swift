@@ -12,13 +12,16 @@ nonisolated struct CanvasViewportGeometry: Equatable {
     var zoom: CGFloat
     var rotation: CGFloat
     var pan: CGPoint
+    var isFlippedHorizontally: Bool = false
     var viewRect: CGRect { CGRect(origin:.zero,size:size) }
     func viewPoint(_ p: CGPoint) -> CGPoint {
         let x=p.x*zoom,y=p.y*zoom,c=cos(rotation),s=sin(rotation)
-        return CGPoint(x:x*c-y*s+pan.x,y:x*s+y*c+pan.y)
+        let vx = x*c-y*s+pan.x, vy = x*s+y*c+pan.y
+        return isFlippedHorizontally ? CGPoint(x: size.width - vx, y: vy) : CGPoint(x: vx, y: vy)
     }
     func canvasPoint(_ p: CGPoint) -> CGPoint {
-        let x=p.x-pan.x,y=p.y-pan.y,c=cos(rotation),s=sin(rotation)
+        let px = isFlippedHorizontally ? size.width - p.x : p.x
+        let x=px-pan.x,y=p.y-pan.y,c=cos(rotation),s=sin(rotation)
         return CGPoint(x:(x*c+y*s)/zoom,y:(-x*s+y*c)/zoom)
     }
     var canvasCorners: [CGPoint] { [CGPoint.zero,CGPoint(x:size.width,y:0),CGPoint(x:size.width,y:size.height),CGPoint(x:0,y:size.height)].map(canvasPoint) }

@@ -32,6 +32,15 @@ struct CanvasNavigationPanel: View {
                 .help(L10n.text("显示标尺"))
                 .accessibilityLabel(L10n.text("显示标尺"))
                 .accessibilityAddTraits(session.showsRulers ? [.isSelected] : [])
+                Button { session.renderer.isFlippedHorizontally.toggle() } label: {
+                    ControlSymbol(name: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                        .compactIconTarget()
+                        .foregroundStyle(session.renderer.isFlippedHorizontally ? Color.accentColor : Color.primary)
+                }
+                .keyboardShortcut("h", modifiers: [])
+                .help(L10n.text("view.flipHorizontal"))
+                .accessibilityLabel(L10n.text("view.flipHorizontal"))
+                .accessibilityAddTraits(session.renderer.isFlippedHorizontally ? [.isSelected] : [])
                 Button { session.renderer.setNativeZoom() } label: { Text(verbatim:"1:1").font(.system(size:10,design:.monospaced)).compactIconTarget() }
                     .help(L10n.text("1:1 缩放（保持视口中心）"))
                     .accessibilityLabel(L10n.text("1:1 缩放（保持视口中心）"))

@@ -262,7 +262,7 @@ kernel void brushRaster(texture2d<float, access::read> base [[texture(0)]],
                 float2 uv = q / max(2.0 * r, 0.00001) + 0.5;
                 float lod = max(0.0, log2(float(tips.get_width() - 2) / max(1.0, 2.0 * r * min(1.0, d.shape.x))));
                 edge = all(uv >= 0.0) && all(uv <= 1.0) && r > 0.0 ? tips.sample(tipSampler, (uv * float(tips.get_width() - 2) + 1.0) / float(tips.get_width()), d.resource.x, level(lod)).r : 0.0;
-                if (u.modes.z != 0) edge = edge > 0.5 ? 1.0 : 0.0;
+                if ((u.modes.z & 1) != 0) edge = edge > 0.5 ? 1.0 : 0.0;
             }
             if (d.shape.z > 0.0) {
                 // Canvas-fixed grain does not crawl with sampling cadence or dab jitter.
@@ -299,6 +299,7 @@ kernel void brushRaster(texture2d<float, access::read> base [[texture(0)]],
     float4 result;
     if (u.modes.y != 0) result = float4(mix(old.r, u.modes.x != 0 ? 1.0 : u.color.r, a), 0, 0, 1);
     else if (u.modes.x != 0) result = old * (1.0 - a);
+    else if ((u.modes.z & 2) != 0) result = float4(mix(old.rgb, paintRGB * old.a, a), old.a);
     else result = float4(paintRGB * a, a) + old * (1.0 - a);
     output.write(result, gid);
     bool changed = u.modes.y != 0 ? abs(result.r - old.r) >= (0.5 / 255.0) : any(abs(result - old) >= (0.5 / 255.0));

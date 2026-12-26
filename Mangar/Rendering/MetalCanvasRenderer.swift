@@ -13,6 +13,8 @@ private struct QuadUniforms {
     var rotation: Float
     var pan: SIMD2<Float>
     var clip: SIMD4<Float> = SIMD4(-.infinity, -.infinity, .infinity, .infinity)
+    var flipX: Float = 0
+    var padding: SIMD3<Float> = .zero
 }
 
 private struct LayerCompositeUniforms {
@@ -105,6 +107,14 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     }
     private var renderOrigin = SIMD2<Double>.zero
     private var renderBounds = CGRect.zero
+    private var activeFlipX: Float = 0
+    var isFlippedHorizontally: Bool = false {
+        didSet {
+            guard isFlippedHorizontally != oldValue else { return }
+            scheduleViewportNotification()
+            view?.setNeedsDisplay()
+        }
+    }
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let maskFillPipeline: MTLComputePipelineState
@@ -204,7 +214,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private var viewportNotificationPending = false
     private var previousViewport: CanvasViewportGeometry?
     var viewportGeometry: CanvasViewportGeometry {
-        CanvasViewportGeometry(size:view?.bounds.size ?? .zero,zoom:zoom,rotation:rotation,pan:pan)
+        CanvasViewportGeometry(size:view?.bounds.size ?? .zero,zoom:zoom,rotation:rotation,pan:pan,isFlippedHorizontally:isFlippedHorizontally)
     }
     private func scheduleViewportNotification() {
         guard !viewportNotificationPending else { return }
@@ -439,12 +449,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     }
 
     func canvasPoint(from viewPoint: CGPoint) -> CGPoint {
-        let dx = viewPoint.x - pan.x
-        let dy = viewPoint.y - pan.y
-        let c = cos(rotation)
-        let s = sin(rotation)
-        return CGPoint(x: (dx * c + dy * s) / zoom,
-                       y: (-dx * s + dy * c) / zoom)
+        viewportGeometry.canvasPoint(viewPoint)
     }
 
     func rotatedScaledPoint(_ canvasPoint: CGPoint) -> CGPoint {
@@ -1532,6 +1537,9 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
             rotation: rotation, pan: pan, tintLayerID: tintID, tintTarget: viewportTintTarget) : nil
         guard !needsCompositing || composite != nil,
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        let previousFlipX = activeFlipX
+        activeFlipX = (includeChecker && isFlippedHorizontally) ? 1 : 0
+        defer { activeFlipX = previousFlipX }
         let vp = SIMD2<Float>(Float(viewport.width), Float(viewport.height))
         var paper = worldQuad(renderBounds, viewport: vp, zoom: zoom, rotation: rotation, pan: pan)
         if includeChecker {
@@ -1550,7 +1558,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         if let composite {
             encoder.setRenderPipelineState(tilePipeline)
             var screen = QuadUniforms(origin: .zero, size: vp, viewport: vp,
-                                      zoom: 1, rotation: 0, pan: .zero)
+                                      zoom: 1, rotation: 0, pan: .zero, flipX: activeFlipX)
             encoder.setVertexBytes(&screen, length: MemoryLayout<QuadUniforms>.stride, index: 0)
             encoder.setFragmentTexture(composite, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
@@ -1646,7 +1654,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
 
     private func worldQuad(_ rect: CGRect, viewport: SIMD2<Float>, zoom: Float, rotation: Float, pan: SIMD2<Float>) -> QuadUniforms {
         let rect = rect.isNull ? CGRect.zero : rect
-        return QuadUniforms(origin: SIMD2(Float(rect.minX-renderOrigin.x), Float(rect.minY-renderOrigin.y)), size: SIMD2(Float(rect.width), Float(rect.height)), viewport: viewport, zoom: zoom, rotation: rotation, pan: pan, clip: page.boundary.gpuClip(relativeTo: renderOrigin))
+        return QuadUniforms(origin: SIMD2(Float(rect.minX-renderOrigin.x), Float(rect.minY-renderOrigin.y)), size: SIMD2(Float(rect.width), Float(rect.height)), viewport: viewport, zoom: zoom, rotation: rotation, pan: pan, clip: page.boundary.gpuClip(relativeTo: renderOrigin), flipX: activeFlipX)
     }
 
     func outputBounds(cropToContent: Bool = false) -> CGRect {

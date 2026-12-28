@@ -77,6 +77,40 @@ nonisolated struct DrawingGuide: Identifiable, Codable, Equatable, Sendable {
     /// Legacy field kept for backward compatibility with earlier saves.
     var edgePairs: [GuideEdgePair] = []
 
+    init(id: UUID = UUID(), kind: DrawingGuideKind, isEnabled: Bool = true, origin: CGPoint,
+         angle: Double = 0, radiusX: Double = 240, radiusY: Double = 140,
+         yaw: Double = 0.55, pitch: Double = 0.28, focalLengthMM: Double = 35,
+         gridScale: Double = 1.0, canvasDimOpacity: Double = 0.42,
+         enabledAxes: [Bool] = [true, true, true], colorIndex: Int = 0,
+         guideSegments: [GuideSegment] = [], edgePairs: [GuideEdgePair] = []) {
+        self.id = id; self.kind = kind; self.isEnabled = isEnabled; self.origin = origin
+        self.angle = angle; self.radiusX = radiusX; self.radiusY = radiusY
+        self.yaw = yaw; self.pitch = pitch; self.focalLengthMM = focalLengthMM
+        self.gridScale = gridScale; self.canvasDimOpacity = canvasDimOpacity
+        self.enabledAxes = enabledAxes; self.colorIndex = colorIndex
+        self.guideSegments = guideSegments; self.edgePairs = edgePairs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        kind = try c.decodeIfPresent(DrawingGuideKind.self, forKey: .kind) ?? .line
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        origin = try c.decodeIfPresent(CGPoint.self, forKey: .origin) ?? .zero
+        angle = try c.decodeIfPresent(Double.self, forKey: .angle) ?? 0
+        radiusX = try c.decodeIfPresent(Double.self, forKey: .radiusX) ?? 240
+        radiusY = try c.decodeIfPresent(Double.self, forKey: .radiusY) ?? 140
+        yaw = try c.decodeIfPresent(Double.self, forKey: .yaw) ?? 0.55
+        pitch = try c.decodeIfPresent(Double.self, forKey: .pitch) ?? 0.28
+        focalLengthMM = try c.decodeIfPresent(Double.self, forKey: .focalLengthMM) ?? 35
+        gridScale = try c.decodeIfPresent(Double.self, forKey: .gridScale) ?? 1.0
+        canvasDimOpacity = try c.decodeIfPresent(Double.self, forKey: .canvasDimOpacity) ?? 0.42
+        enabledAxes = try c.decodeIfPresent([Bool].self, forKey: .enabledAxes) ?? [true, true, true]
+        colorIndex = try c.decodeIfPresent(Int.self, forKey: .colorIndex) ?? 0
+        guideSegments = try c.decodeIfPresent([GuideSegment].self, forKey: .guideSegments) ?? []
+        edgePairs = try c.decodeIfPresent([GuideEdgePair].self, forKey: .edgePairs) ?? []
+    }
+
     static func make(_ kind: DrawingGuideKind, center: CGPoint, canvasSize: CGSize) -> DrawingGuide {
         let span = max(120, min(canvasSize.width, canvasSize.height) * 0.25)
         switch kind {

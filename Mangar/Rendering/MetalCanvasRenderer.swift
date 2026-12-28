@@ -1633,7 +1633,8 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
 
     private func displayTiles(layerID: UUID, target: LayerEditTarget = .content, zoom: Float, bounds: CGRect? = nil) -> [(CGRect,MTLTexture)] {
         let occupied = tileKeys.union(previewTiles.keys).filter { $0.layerID == layerID && $0.target == target }
-        let level = previewStrokeID != nil ? 0 : max(0,min(30,Int(floor(log2(1 / max(Double(zoom),1e-12))))))
+        let hasPreview = previewStrokeID != nil && previewTiles.keys.contains { $0.layerID == layerID && $0.target == target }
+        let level = hasPreview ? 0 : max(0,min(30,Int(floor(log2(1 / max(Double(zoom),1e-12))))))
         let nodes = Set(occupied.map { CanvasTileLOD.Node(key:TileKey(layerID:layerID,x:$0.x >> level,y:$0.y >> level,target:target),level:level) })
         let tree = Set(occupied.flatMap { key in (0...level).map { level in CanvasTileLOD.Node(key:TileKey(layerID:key.layerID,x:key.x >> level,y:key.y >> level,target:key.target),level:level) } })
         let offset=activeLayerOffsets[layerID] ?? .zero

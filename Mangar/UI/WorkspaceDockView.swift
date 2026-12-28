@@ -7,6 +7,7 @@ extension WorkspacePanelID {
         switch self {
         case .tools: L10n.text("dock.panel.tools")
         case .navigator: L10n.text("导航")
+        case .guides: L10n.text("dock.panel.guides")
         case .layers: L10n.text("图层")
         case .modifierKeys: L10n.text("dock.panel.modifiers")
         }

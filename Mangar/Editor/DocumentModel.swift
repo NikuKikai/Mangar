@@ -150,6 +150,7 @@ struct PageRecord: Codable, Identifiable, Equatable {
     var comicLayout: ComicPageLayout? = nil
     var isSpread: Bool? = nil
     var backgroundSchemaVersion: Int? = 3
+    var guides: [DrawingGuide] = []
     /// Bottom layer first.
     var layers: [LayerRecord]
 
@@ -262,7 +263,7 @@ struct PageRecord: Codable, Identifiable, Equatable {
 
 extension PageRecord {
     private enum CodingKeys: String, CodingKey {
-        case id, name, width, height, canvasBoundary, surface, comicLayout, isSpread, backgroundSchemaVersion, layers
+        case id, name, width, height, canvasBoundary, surface, comicLayout, isSpread, backgroundSchemaVersion, layers, guides
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -276,6 +277,7 @@ extension PageRecord {
         isSpread = try values.decodeIfPresent(Bool.self, forKey: .isSpread)
         backgroundSchemaVersion = try values.decodeIfPresent(Int.self, forKey: .backgroundSchemaVersion)
         layers = try values.decode([LayerRecord].self, forKey: .layers)
+        guides = try values.decodeIfPresent([DrawingGuide].self, forKey: .guides) ?? []
         // Legacy solidWhite layers without bounds meant the entire owning page.
         for index in layers.indices where layers[index].kind == .shape && layers[index].shape == nil {
             layers[index].shape = .rect(bounds: CGRect(x: 0, y: 0, width: width, height: height), fill: .white)

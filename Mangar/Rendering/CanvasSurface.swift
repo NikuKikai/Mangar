@@ -51,6 +51,11 @@ final class CanvasSurface: MTKView {
     private var freeTransformHandle: FreeTransformHandle?
     private var freeTransformStart: CGPoint = .zero
     private var freeTransformInitial: FreeTransformState?
+    private var guideTouch: UITouch?
+    private var guideHandle: DrawingGuideHandle?
+    private var guideStartScreen: CGPoint = .zero
+    private var guideStartCanvas: CGPoint = .zero
+    private var guideInitial: DrawingGuide?
     private var fingerTouches: [UITouch] = []
     private var transformStart: TwoFingerTransform?
 
@@ -211,6 +216,31 @@ final class CanvasSurface: MTKView {
             if freeTransformTouch == nil { beginFingerTransform() }
             return
         }
+        if let guide = session.editingGuide {
+            if guideTouch == nil, let pencil = touches.first(where: { $0.type == .pencil }) {
+                guideTouch = pencil
+                let screenPt = pencil.preciseLocation(in: self)
+                guideStartScreen = screenPt
+                guideStartCanvas = session.renderer.canvasPoint(from: screenPt)
+                guideInitial = guide
+                let refSpan = Double(max(session.page.width, session.page.height))
+                let orbitModifier = session.activeModifiers.contains(.option)
+                    || session.activeModifiers.contains(.shift)
+                    || event?.modifierFlags.contains(.alternate) == true
+                    || event?.modifierFlags.contains(.shift) == true
+                guideHandle = DrawingGuideOverlay.hitTest(screenPt, guide: guide,
+                                                          geometry: session.renderer.viewportGeometry,
+                                                          refSpan: refSpan, orbitModifier: orbitModifier)
+                fingerTouches.removeAll(); transformStart = nil
+                hideBrushCursor()
+                return
+            }
+            for finger in touches where finger.type == .direct {
+                fingerTouches.append(finger)
+            }
+            if guideTouch == nil { beginFingerTransform() }
+            return
+        }
         guard brushSizeTouch == nil else { return }
         let commandDown = session.activeModifiers.contains(.command)
             || event?.modifierFlags.contains(.command) == true
@@ -296,6 +326,22 @@ final class CanvasSurface: MTKView {
             }
             return
         }
+        if let guideTouch {
+            if touches.contains(guideTouch),
+               let handle = guideHandle,
+               let initial = guideInitial {
+                let screenPt = guideTouch.preciseLocation(in: self)
+                let canvasPt = session.renderer.canvasPoint(from: screenPt)
+                let shiftDown = session.activeModifiers.contains(.shift) || event?.modifierFlags.contains(.shift) == true
+                let refSpan = Double(max(session.page.width, session.page.height))
+                let next = DrawingGuideOverlay.applyDrag(handle: handle, initial: initial,
+                                                         startScreen: guideStartScreen, currentScreen: screenPt,
+                                                         startCanvas: guideStartCanvas, currentCanvas: canvasPt,
+                                                         shift: shiftDown, refSpan: refSpan)
+                session.updateGuide(next)
+            }
+            return
+        }
         if let brushSizeTouch {
             if touches.contains(brushSizeTouch) { updateBrushSize(brushSizeTouch, event: event) }
             return
@@ -342,6 +388,14 @@ final class CanvasSurface: MTKView {
             self.freeTransformInitial = nil
             return
         }
+        if let guideTouch, touches.contains(guideTouch) {
+            self.guideTouch = nil
+            self.guideHandle = nil
+            self.guideInitial = nil
+            DrawingGuideOverlay.lockedHorizonMidScreen = nil
+            DrawingGuideOverlay.lockedHorizonPivotCanvas = nil
+            return
+        }
         if let brushSizeTouch, touches.contains(brushSizeTouch) {
             updateBrushSize(brushSizeTouch, event: event)
             endBrushSizeDrag()
@@ -384,6 +438,14 @@ final class CanvasSurface: MTKView {
             self.freeTransformTouch = nil
             self.freeTransformHandle = nil
             self.freeTransformInitial = nil
+            return
+        }
+        if let guideTouch, touches.contains(guideTouch) {
+            self.guideTouch = nil
+            self.guideHandle = nil
+            self.guideInitial = nil
+            DrawingGuideOverlay.lockedHorizonMidScreen = nil
+            DrawingGuideOverlay.lockedHorizonPivotCanvas = nil
             return
         }
         if let brushSizeTouch, touches.contains(brushSizeTouch) {

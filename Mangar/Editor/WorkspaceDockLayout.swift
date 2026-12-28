@@ -10,7 +10,7 @@ nonisolated enum DockEdge: String, Codable, CaseIterable, Sendable {
 }
 
 nonisolated enum WorkspacePanelID: String, Codable, CaseIterable, Sendable {
-    case tools, navigator, layers, modifierKeys
+    case tools, navigator, guides, layers, modifierKeys
 }
 
 /// Per-panel docking capabilities. Thickness is the cross-axis size (width in a
@@ -63,6 +63,12 @@ extension WorkspacePanelID {
                                    stripThickness: 120...320, stripLength: 180...480,
                                    defaultSideThickness: 224, defaultStripThickness: 160,
                                    floatingSize: CGSize(width: 224, height: 164))
+        case .guides:
+            return DockPanelPolicy(edges: [.leading, .trailing],
+                                   sideThickness: 180...420, sideLength: 32...180,
+                                   stripThickness: 48...120, stripLength: 180...420,
+                                   defaultSideThickness: 224, defaultStripThickness: 56,
+                                   floatingSize: CGSize(width: 224, height: 108))
         case .layers:
             // Layer rows need height; top/bottom strips are deliberately excluded.
             return DockPanelPolicy(edges: [.leading, .trailing],
@@ -175,6 +181,7 @@ nonisolated struct WorkspaceDockLayout: Codable, Equatable, Sendable {
         var layout = WorkspaceDockLayout()
         layout.leading = [DockColumn(groups: [DockGroup(panels: [.tools])], thickness: 40)]
         layout.trailing = [DockColumn(groups: [DockGroup(panels: [.navigator], weight: 1),
+                                               DockGroup(panels: [.guides], weight: 0.45),
                                                DockGroup(panels: [.layers], weight: 3.2)], thickness: 224)]
         layout.floating = [standardFloating(.modifierKeys)]
         return layout

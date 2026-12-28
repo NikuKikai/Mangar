@@ -37,8 +37,11 @@ final class EditorSession: ObservableObject {
     @Published var selectedTool: DrawingTool = .brush
     @Published var activeModifiers: Set<EditorModifier> = []
     @Published var freeTransform: FreeTransformState?
+    @Published var editingGuideID: UUID?
+    @Published var isEditingGuideOnCanvas = false
     @Published private(set) var hasClipboard = false
     private var clipboard: MetalCanvasRenderer.LayerClipboard?
+    private var guideSnapper = DrawingGuideSnapper()
     @Published var message: String?
     @Published var exportURL: URL?
     @Published private(set) var viewportRevision = 0
@@ -352,8 +355,12 @@ final class EditorSession: ObservableObject {
         let assets: [BrushTipAsset]
         do { assets = try BrushResourceStore.shared.assets(for: configuration) }
         catch { message = error.localizedDescription; return }
+        let refSpan = Double(max(page.width, page.height))
+        let snapThreshold = Double(6.0 / max(renderer.zoom, 0.05))
+        guideSnapper.begin(at: point, guides: page.guides, referenceSpan: refSpan, lockThreshold: snapThreshold)
+        let startPoint = guideSnapper.snap(point) ?? point
         activeStroke = StrokeCommand(canvasOffset: renderer.layerOffset(selectedLayerID), tipAssets: assets, resourceRevision: BrushRecipe(configuration).revision, definition: definition, layerID: selectedLayerID,
-            samples: [sample(point, pressure, time: 0, altitude: altitude, azimuth: azimuth)],
+            samples: [sample(startPoint, pressure, time: 0, altitude: altitude, azimuth: azimuth)],
             brush: configuration, seed: UInt64.random(in: 1...UInt64.max),
             tool: usesTransparentColor ? .eraser : selectedTool, target: selectedEditTarget,
             alphaLocked: selectedEditTarget == .content && (selectedLayer?.isAlphaLocked == true))
@@ -367,9 +374,10 @@ final class EditorSession: ObservableObject {
     func appendStroke(at point: CGPoint, pressure: CGFloat, timestamp: TimeInterval,
                       altitude: CGFloat, azimuth: CGFloat, renderPreview: Bool = true) {
         guard let last = activeStroke?.samples.last else { return }
-        let lowerX = page.boundary.hasMinimumX ? max(0,point.x) : point.x
+        guard let snapped = guideSnapper.snap(point) else { return }
+        let lowerX = page.boundary.hasMinimumX ? max(0,snapped.x) : snapped.x
         let x = page.boundary.width.map { min(lowerX,CGFloat($0-1)) } ?? lowerX
-        let lowerY = page.boundary.hasMinimumY ? max(0,point.y) : point.y
+        let lowerY = page.boundary.hasMinimumY ? max(0,snapped.y) : snapped.y
         let y = page.boundary.height.map { min(lowerY,CGFloat($0-1)) } ?? lowerY
         let next = sample(CGPoint(x: x, y: y), pressure,
                           time: max(last.time, timestamp - strokeStartTime), altitude: altitude, azimuth: azimuth)
@@ -995,6 +1003,72 @@ final class EditorSession: ObservableObject {
             selectLayer(mergedLayer.id, shift: false, command: false)
             Task { await GPUHistoryArchiver.shared.enqueue(before) }
         }
+    }
+
+    var selectedGuide: DrawingGuide? {
+        if let id = editingGuideID, let found = page.guides.first(where: { $0.id == id }) { return found }
+        return page.guides.last(where: \.isEnabled) ?? page.guides.last
+    }
+
+    var editingGuide: DrawingGuide? {
+        isEditingGuideOnCanvas ? selectedGuide : nil
+    }
+
+    func addGuide(_ kind: DrawingGuideKind) {
+        let geometry = renderer.viewportGeometry
+        let center = geometry.size.width > 0
+            ? renderer.canvasPoint(from: CGPoint(x: geometry.size.width * 0.5, y: geometry.size.height * 0.5))
+            : CGPoint(x: CGFloat(page.width) * 0.5, y: CGFloat(page.height) * 0.5)
+        var guide = DrawingGuide.make(kind, center: center, canvasSize: CGSize(width: page.width, height: page.height))
+        if kind == .perspectiveEdges {
+            let existingEdges = page.guides.filter { $0.kind == .perspectiveEdges }.count
+            guide.colorIndex = existingEdges % 3
+            for i in page.guides.indices where page.guides[i].kind != .perspectiveEdges {
+                page.guides[i].isEnabled = false
+            }
+        } else {
+            for i in page.guides.indices { page.guides[i].isEnabled = false }
+        }
+        page.guides.append(guide)
+        renderer.page = page
+        editingGuideID = guide.id
+        isEditingGuideOnCanvas = true
+        needsSave = true
+    }
+
+    func toggleGuide(_ id: UUID) {
+        guard let idx = page.guides.firstIndex(where: { $0.id == id }) else { return }
+        let kind = page.guides[idx].kind
+        let willEnable = !page.guides[idx].isEnabled
+        if willEnable {
+            for i in page.guides.indices {
+                if kind == .perspectiveEdges && page.guides[i].kind == .perspectiveEdges { continue }
+                page.guides[i].isEnabled = false
+            }
+            editingGuideID = id
+        } else if editingGuideID == id {
+            isEditingGuideOnCanvas = false
+        }
+        page.guides[idx].isEnabled = willEnable
+        renderer.page = page
+        needsSave = true
+    }
+
+    func updateGuide(_ guide: DrawingGuide) {
+        guard let idx = page.guides.firstIndex(where: { $0.id == guide.id }) else { return }
+        page.guides[idx] = guide
+        renderer.page = page
+        needsSave = true
+    }
+
+    func deleteGuide(_ id: UUID) {
+        page.guides.removeAll { $0.id == id }
+        if editingGuideID == id {
+            editingGuideID = page.guides.last?.id
+            if editingGuideID == nil { isEditingGuideOnCanvas = false }
+        }
+        renderer.page = page
+        needsSave = true
     }
 
     var canStartFreeTransform: Bool {

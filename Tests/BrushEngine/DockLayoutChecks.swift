@@ -16,9 +16,10 @@ enum DockLayoutChecks {
         precondition(abs(tools.frame.maxY - (700 - modifierHeight)) < 0.001)
         precondition(geometry.canvas == CGRect(x: 41, y: 0, width: 1024 - 40 - 1 - 224 - 1, height: 700))
         let navigator = geometry.groups.first { layout.group($0.id)?.panels == [.navigator] }!
+        let guides = geometry.groups.first { layout.group($0.id)?.panels == [.guides] }!
         let layers = geometry.groups.first { layout.group($0.id)?.panels == [.layers] }!
-        precondition(abs(navigator.frame.height + layers.frame.height + 1 - 700) < 0.001)
-        precondition(navigator.frame.height > 150 && navigator.frame.height < 180)
+        precondition(abs(navigator.frame.height + guides.frame.height + layers.frame.height + 2 - 700) < 0.001)
+        precondition(navigator.frame.height > 120 && navigator.frame.height < 180)
         precondition(geometry.dividers.contains { if case .group = $0.kind { true } else { false } })
         precondition(!geometry.dividers.contains { $0.kind == .column(layout.leading[0].id, .leading) },
                      "fixed-width tool rail has no resize divider")
@@ -56,17 +57,17 @@ enum DockLayoutChecks {
         var moved = layout
         moved.move(layersSource, to: .column(.leading, before: nil))
         precondition(moved.leading.count == 2 && moved.leading[1].groups[0].panels == [.layers])
-        precondition(moved.trailing.count == 1 && moved.trailing[0].groups.map(\.panels) == [[.navigator]])
+        precondition(moved.trailing.count == 1 && moved.trailing[0].groups.map(\.panels) == [[.navigator], [.guides]])
         var tabbed = layout
         tabbed.move(source(layout, .navigator), to: .tab(layers.id))
-        precondition(tabbed.trailing[0].groups.count == 1 && tabbed.trailing[0].groups[0].panels == [.layers, .navigator])
-        precondition(tabbed.trailing[0].groups[0].selected == .navigator)
+        precondition(tabbed.trailing[0].groups.count == 2 && tabbed.trailing[0].groups[1].panels == [.layers, .navigator])
+        precondition(tabbed.trailing[0].groups[1].selected == .navigator)
         let tabbedGeometry = tabbed.geometry(in: bounds)
-        let tabGroup = tabbedGeometry.group(tabbed.trailing[0].groups[0].id)!
+        let tabGroup = tabbedGeometry.group(tabbed.trailing[0].groups[1].id)!
         var single = DockDragSource(group: tabGroup.id, panels: [.layers], selected: .layers, wholeGroup: false)
         tabbed.move(single, to: .split(tabGroup.id, after: false))
-        precondition(tabbed.trailing[0].groups.map(\.panels) == [[.layers], [.navigator]])
-        single.group = tabbed.trailing[0].groups[0].id
+        precondition(tabbed.trailing[0].groups.map(\.panels) == [[.guides], [.layers], [.navigator]])
+        single.group = tabbed.trailing[0].groups[1].id
         print("PASS Dock moves to new columns, tab groups and splits")
 
         let far = CGPoint(x: 300, y: 100)
@@ -84,7 +85,7 @@ enum DockLayoutChecks {
                      "dropping onto the source group is a no-op")
         var floated = layout
         floated.move(layersSource, to: floatDrop.target)
-        precondition(floated.floating.count == 2 && floated.trailing[0].groups.count == 1)
+        precondition(floated.floating.count == 2 && floated.trailing[0].groups.count == 2)
         let floatingLayers = floated.floating.last!.group
         var floatingMove = floated
         floatingMove.move(DockDragSource(group: floatingLayers.id, panels: [.layers], selected: .layers, wholeGroup: true),
@@ -99,7 +100,7 @@ enum DockLayoutChecks {
         hidden.hide(.tools)
         precondition(!hidden.contains(.navigator) && hidden.contains(.tools), "tools cannot be closed")
         hidden.show(.navigator)
-        precondition(hidden.trailing[0].groups.map(\.panels) == [[.navigator], [.layers]])
+        precondition(hidden.trailing[0].groups.map(\.panels) == [[.navigator], [.guides], [.layers]])
         precondition(abs(hidden.trailing[0].groups[0].weight - 1) < 0.001)
         print("PASS Dock hide/show restores panels to standard places")
 

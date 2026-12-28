@@ -319,6 +319,14 @@ private struct EditorWorkspace: View {
                     if workspaceView == .canvas, session.freeTransform != nil {
                         FreeTransformOverlay(session: session)
                     }
+                    if workspaceView == .canvas, session.freeTransform == nil {
+                        if session.isEditingGuideOnCanvas, let guide = session.selectedGuide, guide.canvasDimOpacity > 0 {
+                            Color(red: 0.12, green: 0.13, blue: 0.14)
+                                .opacity(guide.canvasDimOpacity)
+                                .allowsHitTesting(false)
+                        }
+                        DrawingGuideOverlay(session: session)
+                    }
                     if workspaceView == .canvas, session.showsRulers {
                         CanvasRulerOverlay(session:session).allowsHitTesting(false)
                     }
@@ -334,6 +342,8 @@ private struct EditorWorkspace: View {
                     toolRail
                 case .navigator:
                     CanvasNavigationPanel(session: session)
+                case .guides:
+                    DrawingGuideBar(session: session)
                 case .layers:
                     sidebar
                 case .modifierKeys:

@@ -7,6 +7,7 @@ nonisolated enum DrawingGuideKind: String, Codable, CaseIterable, Sendable {
     case ellipse
     case perspectiveGrid
     case perspectiveEdges
+    case symmetry
 
     var icon: String {
         switch self {
@@ -14,6 +15,7 @@ nonisolated enum DrawingGuideKind: String, Codable, CaseIterable, Sendable {
         case .ellipse: "oval"
         case .perspectiveGrid: "grid"
         case .perspectiveEdges: "cube.transparent"
+        case .symmetry: "rectangle.split.2x1"
         }
     }
 }
@@ -127,7 +129,24 @@ nonisolated struct DrawingGuide: Identifiable, Codable, Equatable, Sendable {
                 GuideSegment(a: CGPoint(x: center.x - s, y: center.y + s * 0.4), b: CGPoint(x: center.x + s * 0.2, y: center.y + s * 0.15)),
             ]
             return DrawingGuide(kind: .perspectiveEdges, origin: center, guideSegments: segs)
+        case .symmetry:
+            return DrawingGuide(kind: .symmetry, origin: center, angle: .pi / 2)
         }
+    }
+
+    /// Reflects a canvas point across this symmetry guide's axis.
+    func mirroredPoint(_ point: CGPoint) -> CGPoint {
+        let ux = cos(angle), uy = sin(angle)
+        let dx = Double(point.x - origin.x), dy = Double(point.y - origin.y)
+        let proj = dx * ux + dy * uy
+        let footX = Double(origin.x) + ux * proj
+        let footY = Double(origin.y) + uy * proj
+        return CGPoint(x: 2 * footX - Double(point.x), y: 2 * footY - Double(point.y))
+    }
+
+    /// Reflects a stylus azimuth angle across this symmetry guide's axis.
+    func mirroredAzimuth(_ azimuth: Double) -> Double {
+        2 * angle - azimuth
     }
 
     // MARK: - 3D Camera Projection (pure 2D math, no 3D render pipeline)
@@ -230,7 +249,7 @@ nonisolated struct DrawingGuide: Identifiable, Codable, Equatable, Sendable {
             return vps
         case .perspectiveEdges:
             return fittedVanishingPoint().map { [$0] } ?? []
-        case .line, .ellipse:
+        case .line, .ellipse, .symmetry:
             return []
         }
     }
@@ -475,7 +494,7 @@ nonisolated struct DrawingGuideSnapper: Sendable {
             let rx = max(1, scale)
             let ry = max(1, scale * ratio)
             lock = .ellipse(center: primary.origin, rx: rx, ry: ry, angle: primary.angle)
-        case .perspectiveGrid, .perspectiveEdges:
+        case .perspectiveGrid, .perspectiveEdges, .symmetry:
             lock = .none
         }
     }

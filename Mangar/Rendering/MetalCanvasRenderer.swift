@@ -126,6 +126,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
     private(set) var tileContentBounds: [TileKey: CGRect] = [:]
     private var tileLOD: CanvasTileLOD!
     private let brushEngine: MetalBrushEngine
+    private let mirrorBrushEngine: MetalBrushEngine
     private let polygonRasterizer: PolygonMaskRasterizer
     private let clearLayerPipeline: MTLComputePipelineState
     private let lassoFillPipeline: MTLComputePipelineState
@@ -304,6 +305,7 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
         self.maskViewPipeline = try device.makeRenderPipelineState(descriptor: maskDescriptor)
         self.tileContents = try TileContentTracker(device: device, queue: queue, library: library)
         self.brushEngine = try MetalBrushEngine(device: device, queue: queue, library: library)
+        self.mirrorBrushEngine = try MetalBrushEngine(device: device, queue: queue, library: library)
         self.polygonRasterizer = try PolygonMaskRasterizer(device: device, queue: queue, library: library)
         self.lassoFillPipeline = try device.makeComputePipelineState(function: lassoFill)
         self.selectionEditPipeline = try device.makeComputePipelineState(function: selectionEdit)
@@ -466,21 +468,55 @@ final class MetalCanvasRenderer: NSObject, MTKViewDelegate {
 
     func clearPreview() {
         brushEngine.cancel()
+        mirrorBrushEngine.cancel()
         previewStrokeID = nil
         previewTipRadius = nil
         previewTiles.removeAll()
         view?.setNeedsDisplay()
     }
 
-    func preview(_ stroke: StrokeCommand) {
+    func preview(_ stroke: StrokeCommand, mirror: StrokeCommand? = nil) {
         loadStrokeTiles(stroke)
-        let result = brushEngine.update(stroke, base: tiles, selection: layerSelection(offset:stroke.canvasOffset), width: page.width, height: page.height, boundary: page.boundary, canvasOffset:stroke.canvasOffset)
-        previewTiles = result.tiles
+        let sel = layerSelection(offset: stroke.canvasOffset)
+        let result = brushEngine.update(stroke, base: tiles, selection: sel, width: page.width, height: page.height, boundary: page.boundary, canvasOffset: stroke.canvasOffset)
+        if let mirror {
+            loadStrokeTiles(mirror)
+            var combinedBase = tiles
+            for (k, t) in result.tiles { combinedBase[k] = t }
+            let mirrorResult = mirrorBrushEngine.update(mirror, base: combinedBase, selection: sel, width: page.width, height: page.height, boundary: page.boundary, canvasOffset: mirror.canvasOffset)
+            previewTiles = result.tiles.merging(mirrorResult.tiles) { _, new in new }
+        } else {
+            previewTiles = result.tiles
+        }
         if previewStrokeID != stroke.id, let last = stroke.samples.last {
             previewTipRadius = CGFloat(stroke.brush.radius(pressure: last.pressure, altitude: last.altitude))
         }
         previewStrokeID = stroke.id
         view?.setNeedsDisplay()
+    }
+
+    func commitSymmetryStrokes(primary: StrokeCommand, mirror: StrokeCommand) -> GPUTransactionCommand? {
+        loadStrokeTiles(primary)
+        loadStrokeTiles(mirror)
+        let sel = layerSelection(offset: primary.canvasOffset)
+        let r1 = brushEngine.finish(primary, base: tiles, selection: sel, width: page.width, height: page.height, boundary: page.boundary, canvasOffset: primary.canvasOffset)
+        var midTiles = tiles
+        for (k, t) in r1.tiles { midTiles[k] = t }
+        let r2 = mirrorBrushEngine.finish(mirror, base: midTiles, selection: sel, width: page.width, height: page.height, boundary: page.boundary, canvasOffset: mirror.canvasOffset)
+        let finalTiles = r1.tiles.merging(r2.tiles) { _, new in new }
+        previewStrokeID = nil
+        previewTipRadius = nil
+        previewTiles.removeAll()
+        guard !finalTiles.isEmpty else { view?.setNeedsDisplay(); return nil }
+        var patches: [GPUTexturePatch] = []
+        for (key, tex) in finalTiles {
+            let tileRect = CGRect(x: CGFloat(key.x * 256), y: CGFloat(key.y * 256), width: 256, height: 256)
+            let before = gpuVersion(for: key)
+            let after = GPUHistoryTile.captured(texture: tex, target: key.target, bounds: tileRect)
+            patches.append(GPUTexturePatch(key: key, before: before, after: after))
+        }
+        return GPUTransactionCommand(label: L10n.text("guide.kind.symmetry"),
+                                     beforeLayers: page.layers, afterLayers: page.layers, patches: patches)
     }
 
     func commit(_ stroke: StrokeCommand) {

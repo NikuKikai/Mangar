@@ -174,6 +174,8 @@ final class EditorSession: ObservableObject {
     private let inkClock = ContinuousInkClock()
     private var strokeStartTime: TimeInterval = 0
     private var activeStroke: StrokeCommand?
+    private var activeMirrorStroke: StrokeCommand?
+    private var activeSymmetryGuide: DrawingGuide?
     private var regionTool: DrawingTool?
     private var selectionPath: [SelectionPoint] = []
     private var regionBrush: BrushConfiguration?
@@ -364,7 +366,20 @@ final class EditorSession: ObservableObject {
             brush: configuration, seed: UInt64.random(in: 1...UInt64.max),
             tool: usesTransparentColor ? .eraser : selectedTool, target: selectedEditTarget,
             alphaLocked: selectedEditTarget == .content && (selectedLayer?.isAlphaLocked == true))
-        renderer.preview(activeStroke!)
+        if let sym = page.guides.last(where: { $0.isEnabled && $0.kind == .symmetry }) {
+            activeSymmetryGuide = sym
+            let mPt = sym.mirroredPoint(startPoint)
+            let mAz = CGFloat(sym.mirroredAzimuth(Double(azimuth)))
+            activeMirrorStroke = StrokeCommand(canvasOffset: renderer.layerOffset(selectedLayerID), tipAssets: assets, resourceRevision: BrushRecipe(configuration).revision, definition: definition, layerID: selectedLayerID,
+                samples: [sample(mPt, pressure, time: 0, altitude: altitude, azimuth: mAz)],
+                brush: configuration, seed: activeStroke!.seed,
+                tool: activeStroke!.tool, target: selectedEditTarget,
+                alphaLocked: activeStroke!.alphaLocked)
+        } else {
+            activeSymmetryGuide = nil
+            activeMirrorStroke = nil
+        }
+        renderer.preview(activeStroke!, mirror: activeMirrorStroke)
         if definition.timeRate > 0 {
             inkClock.onTick = { [weak self] time in self?.appendContinuousInk(at: time) }
             inkClock.start()
@@ -383,30 +398,52 @@ final class EditorSession: ObservableObject {
                           time: max(last.time, timestamp - strokeStartTime), altitude: altitude, azimuth: azimuth)
         if next == last { return }
         activeStroke?.samples.append(next)
+        if let sym = activeSymmetryGuide {
+            let mPt = sym.mirroredPoint(CGPoint(x: x, y: y))
+            let mAz = CGFloat(sym.mirroredAzimuth(Double(azimuth)))
+            activeMirrorStroke?.samples.append(sample(mPt, pressure, time: next.time, altitude: altitude, azimuth: mAz))
+        }
         if renderPreview { refreshStrokePreview() }
     }
 
     func refreshStrokePreview() {
-        if let stroke = activeStroke { renderer.preview(stroke) }
+        if let stroke = activeStroke { renderer.preview(stroke, mirror: activeMirrorStroke) }
     }
 
     private func appendContinuousInk(at timestamp: TimeInterval) {
         guard var next = activeStroke?.samples.last else { inkClock.stop(); return }
         next.time = max(next.time, timestamp - strokeStartTime)
         activeStroke?.samples.append(next)
-        renderer.preview(activeStroke!)
+        if var mLast = activeMirrorStroke?.samples.last {
+            mLast.time = next.time
+            activeMirrorStroke?.samples.append(mLast)
+        }
+        renderer.preview(activeStroke!, mirror: activeMirrorStroke)
     }
 
     func endStroke() {
         inkClock.stop()
         guard let stroke = activeStroke else { return }
+        let mirror = activeMirrorStroke
         activeStroke = nil
-        perform(.stroke(stroke))
+        activeMirrorStroke = nil
+        activeSymmetryGuide = nil
+        if let mirror {
+            if let transaction = renderer.commitSymmetryStrokes(primary: stroke, mirror: mirror) {
+                let before = transaction.patches.compactMap(\.before)
+                _ = perform(.gpuTransaction(transaction))
+                Task { await GPUHistoryArchiver.shared.enqueue(before) }
+            }
+        } else {
+            perform(.stroke(stroke))
+        }
     }
 
     func cancelStroke() {
         inkClock.stop()
         activeStroke = nil
+        activeMirrorStroke = nil
+        activeSymmetryGuide = nil
         renderer.clearPreview()
     }
 

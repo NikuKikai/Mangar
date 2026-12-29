@@ -38,6 +38,8 @@ struct DrawingGuideOverlay: View {
                         drawPerspectiveGrid(guide, context: &context, geometry: geometry, refSpan: refSpan, color: baseColor, editing: isEditing)
                     case .perspectiveEdges:
                         drawPerspectiveEdges(guide, context: &context, geometry: geometry, color: baseColor, editing: isEditing)
+                    case .symmetry:
+                        drawLine(guide, context: &context, size: size, geometry: geometry, color: isEditing ? .purple : Color.purple.opacity(0.75), editing: isEditing)
                     }
                 }
             }
@@ -260,7 +262,7 @@ struct DrawingGuideOverlay: View {
     static func hitTest(_ screenPt: CGPoint, guide: DrawingGuide, geometry: CanvasViewportGeometry,
                         refSpan: Double = 2000, orbitModifier: Bool = false) -> DrawingGuideHandle {
         switch guide.kind {
-        case .line:
+        case .line, .symmetry:
             if hypot(screenPt.x - lineAngleHandle(guide, geometry: geometry).x,
                      screenPt.y - lineAngleHandle(guide, geometry: geometry).y) <= hitRadius {
                 return .lineAngle

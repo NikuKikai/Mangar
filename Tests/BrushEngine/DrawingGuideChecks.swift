@@ -43,6 +43,14 @@ enum DrawingGuideChecks {
         let vpConv = convergingPair.vanishingPoint
         precondition(vpConv.z == 1 && abs(vpConv.x - 100) < 1e-4 && abs(vpConv.y - 100) < 1e-4)
 
-        print("PASS DrawingGuide line, ellipse, 3D camera grid and edge-pair perspective snapping")
+        // 5. N=2 Symmetry guide reflection
+        let symV = DrawingGuide(kind: .symmetry, origin: CGPoint(x: 500, y: 500), angle: .pi / 2)
+        let mV = symV.mirroredPoint(CGPoint(x: 300, y: 200))
+        precondition(abs(mV.x - 700) < 1e-4 && abs(mV.y - 200) < 1e-4)
+        let symH = DrawingGuide(kind: .symmetry, origin: CGPoint(x: 500, y: 500), angle: 0)
+        let mH = symH.mirroredPoint(CGPoint(x: 300, y: 200))
+        precondition(abs(mH.x - 300) < 1e-4 && abs(mH.y - 800) < 1e-4)
+
+        print("PASS DrawingGuide line, ellipse, 3D camera grid, edge-pair and N=2 symmetry")
     }
 }

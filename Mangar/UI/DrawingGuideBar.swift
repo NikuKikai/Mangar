@@ -21,6 +21,9 @@ struct DrawingGuideBar: View {
             SlideActionItem(id: DrawingGuideKind.ellipse.rawValue,
                             name: L10n.text("guide.kind.ellipse"),
                             icon: DrawingGuideKind.ellipse.icon),
+            SlideActionItem(id: DrawingGuideKind.symmetry.rawValue,
+                            name: L10n.text("guide.kind.symmetry"),
+                            icon: DrawingGuideKind.symmetry.icon),
         ]
     }
 
@@ -156,6 +159,15 @@ struct DrawingGuideBar: View {
                             }
                             .buttonStyle(ImmediateButtonStyle())
                             .disabled(selected.resolvedEdgeSegments.count <= 2)
+                        } else if selected.kind == .symmetry {
+                            Button {
+                                selected.angle = abs(selected.angle - .pi / 2) < 0.01 ? 0 : .pi / 2
+                                session.updateGuide(selected)
+                            } label: {
+                                ControlSymbol(name: "rotate.left").compactIconTarget(.panel)
+                            }
+                            .buttonStyle(ImmediateButtonStyle())
+                            .help(L10n.text("guide.symmetry.toggleAxis"))
                         }
                         Spacer(minLength: 0)
                         Button(role: .destructive) {
@@ -219,6 +231,7 @@ struct DrawingGuideBar: View {
         case .perspectiveEdges: L10n.text("guide.kind.perspectiveEdges")
         case .line: L10n.text("guide.kind.line")
         case .ellipse: L10n.text("guide.kind.ellipse")
+        case .symmetry: L10n.text("guide.kind.symmetry")
         }
     }
 }

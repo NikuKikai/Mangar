@@ -58,6 +58,11 @@ struct BrushConfiguration: Codable, Equatable {
     var resourceID: UUID? = nil
     var stamp: BrushStampSettings? = nil
     var wet: BrushWetSettings? = nil
+    var stabilization: Double? = nil
+    var stabilizationValue: Double {
+        get { min(max(stabilization ?? 0, 0), 1) }
+        set { stabilization = min(max(newValue, 0), 1) }
+    }
     var wetSettings: BrushWetSettings {
         get { (wet ?? MangaBrushes.wet(preset)).validated }
         set { wet = newValue.validated }

@@ -9698,6 +9698,29 @@
           }
         }
       }
+    },
+    "brush.stabilization": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手抖修正"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stabilization"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手ぶれ補正"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -36,7 +36,7 @@ struct BrushParametersPanel: View {
     }
 
     private var contentHeight: CGFloat {
-        465 + (brush.stampSettings.assetIDs.isEmpty ? 0 : 63) +
+        485 + (brush.stampSettings.assetIDs.isEmpty ? 0 : 63) +
             (brush.wetSettings.medium == .dry ? 0 : 92) +
             (brush.wetSettings.medium == .watercolor ? 60 : 0)
     }
@@ -46,6 +46,7 @@ struct BrushParametersPanel: View {
             row(L10n.text("不透明度"), value: $brush.opacity, range: 0...1, parameter: .opacity)
             row(isInk ? L10n.text("出墨量") : L10n.text("流量"), value: $brush.flow, range: 0...1, parameter: .flow)
             row(L10n.text("间距"), value: $brush.spacing, range: 0.025...1)
+            row(L10n.text("brush.stabilization"), value: $brush.stabilizationValue, range: 0...1)
             row(L10n.text("大小抖动"), value: $brush.sizeJitter, range: 0...1)
             row(isInk ? L10n.text("出墨抖动") : L10n.text("流量抖动"), value: $brush.opacityJitter, range: 0...1)
             row(L10n.text("位置抖动"), value: $brush.positionJitter, range: 0...1)

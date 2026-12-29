@@ -42,6 +42,8 @@ final class EditorSession: ObservableObject {
     @Published private(set) var hasClipboard = false
     private var clipboard: MetalCanvasRenderer.LayerClipboard?
     private var guideSnapper = DrawingGuideSnapper()
+    private var strokeStabilizer = StrokeStabilizer()
+    private var lastRawStrokePoint: CGPoint?
     @Published var message: String?
     @Published var exportURL: URL?
     @Published private(set) var viewportRevision = 0
@@ -361,6 +363,8 @@ final class EditorSession: ObservableObject {
         let snapThreshold = Double(6.0 / max(renderer.zoom, 0.05))
         guideSnapper.begin(at: point, guides: page.guides, referenceSpan: refSpan, lockThreshold: snapThreshold)
         let startPoint = guideSnapper.snap(point) ?? point
+        strokeStabilizer.begin(at: startPoint, amount: configuration.stabilizationValue)
+        lastRawStrokePoint = startPoint
         activeStroke = StrokeCommand(canvasOffset: renderer.layerOffset(selectedLayerID), tipAssets: assets, resourceRevision: BrushRecipe(configuration).revision, definition: definition, layerID: selectedLayerID,
             samples: [sample(startPoint, pressure, time: 0, altitude: altitude, azimuth: azimuth)],
             brush: configuration, seed: UInt64.random(in: 1...UInt64.max),
@@ -390,9 +394,11 @@ final class EditorSession: ObservableObject {
                       altitude: CGFloat, azimuth: CGFloat, renderPreview: Bool = true) {
         guard let last = activeStroke?.samples.last else { return }
         guard let snapped = guideSnapper.snap(point) else { return }
-        let lowerX = page.boundary.hasMinimumX ? max(0,snapped.x) : snapped.x
+        lastRawStrokePoint = snapped
+        let filtered = strokeStabilizer.filter(snapped)
+        let lowerX = page.boundary.hasMinimumX ? max(0,filtered.x) : filtered.x
         let x = page.boundary.width.map { min(lowerX,CGFloat($0-1)) } ?? lowerX
-        let lowerY = page.boundary.hasMinimumY ? max(0,snapped.y) : snapped.y
+        let lowerY = page.boundary.hasMinimumY ? max(0,filtered.y) : filtered.y
         let y = page.boundary.height.map { min(lowerY,CGFloat($0-1)) } ?? lowerY
         let next = sample(CGPoint(x: x, y: y), pressure,
                           time: max(last.time, timestamp - strokeStartTime), altitude: altitude, azimuth: azimuth)
@@ -423,11 +429,27 @@ final class EditorSession: ObservableObject {
 
     func endStroke() {
         inkClock.stop()
-        guard let stroke = activeStroke else { return }
-        let mirror = activeMirrorStroke
+        guard var stroke = activeStroke else { return }
+        var mirror = activeMirrorStroke
+        if let target = lastRawStrokePoint, let last = stroke.samples.last {
+            let catchUp = strokeStabilizer.catchUpPoints(to: target)
+            for (idx, pt) in catchUp.enumerated() {
+                let t = last.time + Double(idx + 1) * 0.002
+                stroke.samples.append(sample(pt, CGFloat(last.pressure), time: t,
+                                             altitude: CGFloat(last.altitude), azimuth: CGFloat(last.azimuth)))
+                if let sym = activeSymmetryGuide, mirror != nil {
+                    let mPt = sym.mirroredPoint(pt)
+                    let mAz = CGFloat(sym.mirroredAzimuth(last.azimuth))
+                    mirror?.samples.append(sample(mPt, CGFloat(last.pressure), time: t,
+                                                  altitude: CGFloat(last.altitude), azimuth: mAz))
+                }
+            }
+        }
         activeStroke = nil
         activeMirrorStroke = nil
         activeSymmetryGuide = nil
+        lastRawStrokePoint = nil
+        strokeStabilizer.reset()
         if let mirror {
             if let transaction = renderer.commitSymmetryStrokes(primary: stroke, mirror: mirror) {
                 let before = transaction.patches.compactMap(\.before)

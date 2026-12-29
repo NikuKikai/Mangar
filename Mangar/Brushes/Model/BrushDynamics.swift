@@ -1,12 +1,27 @@
 import Foundation
 
 enum BrushParameter: String, Codable, CaseIterable, Identifiable {
-    case size, flow, opacity
+    case size, flow, opacity, spacing, angle, aspect, scatter, colorMix
     var id: String { rawValue }
     var name: String {
-        switch self { case .size: L10n.text("大小"); case .flow: L10n.text("流量 / 出墨量"); case .opacity: L10n.text("不透明度") }
+        switch self {
+        case .size: L10n.text("大小")
+        case .flow: L10n.text("流量 / 出墨量")
+        case .opacity: L10n.text("不透明度")
+        case .spacing: L10n.text("间距")
+        case .angle: L10n.text("笔尖角度")
+        case .aspect: L10n.text("宽高比例")
+        case .scatter: L10n.text("brush.scatter.radius")
+        case .colorMix: L10n.text("brush.color.secondary_mix")
+        }
     }
-    var outputLimit: Double { self == .size ? 3 : 1 }
+    var outputLimit: Double {
+        switch self {
+        case .size: 3
+        case .spacing, .aspect, .scatter: 2
+        case .flow, .opacity, .angle, .colorMix: 1
+        }
+    }
 }
 
 enum BrushDynamicInput: String, Codable, CaseIterable, Identifiable {
@@ -71,11 +86,41 @@ struct BrushDynamics: Codable, Equatable {
     var size = BrushParameterDynamics()
     var flow = BrushParameterDynamics()
     var opacity = BrushParameterDynamics()
+    var spacing: BrushParameterDynamics? = nil
+    var angle: BrushParameterDynamics? = nil
+    var aspect: BrushParameterDynamics? = nil
+    var scatter: BrushParameterDynamics? = nil
+    var colorMix: BrushParameterDynamics? = nil
     subscript(_ parameter: BrushParameter) -> BrushParameterDynamics {
-        get { switch parameter { case .size: size; case .flow: flow; case .opacity: opacity } }
-        set { switch parameter { case .size: size = newValue; case .flow: flow = newValue; case .opacity: opacity = newValue } }
+        get {
+            switch parameter {
+            case .size: size
+            case .flow: flow
+            case .opacity: opacity
+            case .spacing: spacing ?? BrushParameterDynamics()
+            case .angle: angle ?? BrushParameterDynamics()
+            case .aspect: aspect ?? BrushParameterDynamics()
+            case .scatter: scatter ?? BrushParameterDynamics()
+            case .colorMix: colorMix ?? BrushParameterDynamics()
+            }
+        }
+        set {
+            switch parameter {
+            case .size: size = newValue
+            case .flow: flow = newValue
+            case .opacity: opacity = newValue
+            case .spacing: spacing = newValue
+            case .angle: angle = newValue
+            case .aspect: aspect = newValue
+            case .scatter: scatter = newValue
+            case .colorMix: colorMix = newValue
+            }
+        }
     }
     var validated: Self {
-        Self(size: size.validated(limit: 3), flow: flow.validated(limit: 1), opacity: opacity.validated(limit: 1))
+        Self(size: size.validated(limit: 3), flow: flow.validated(limit: 1), opacity: opacity.validated(limit: 1),
+             spacing: spacing?.validated(limit: 2), angle: angle?.validated(limit: 1),
+             aspect: aspect?.validated(limit: 2), scatter: scatter?.validated(limit: 2),
+             colorMix: colorMix?.validated(limit: 1))
     }
 }

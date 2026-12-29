@@ -22,14 +22,26 @@ struct CompiledBrush {
     let maximumReach: Double
     let tips: MTLTexture
     init(device: MTLDevice, queue: MTLCommandQueue, cache: BrushTipTextureCache, stroke: StrokeCommand, capacity: Int, width: Int, height: Int) {
-        tips = cache.texture(assets: stroke.tipAssets ?? [], device: device, queue: queue)
-        uniforms = BrushGPUUniforms(stroke: stroke, inputCount: 0, capacity: capacity, width: width, height: height)
         let settings = stroke.brush.validated
+        let ext = settings.extendedSettings
+        var assets = stroke.tipAssets ?? []
+        var grainSlice: Float = -1
+        var dualSlice: Float = -1
+        if let gid = ext.grainAssetID, let asset = try? BrushResourceStore.shared.asset(id: gid) {
+            grainSlice = Float(assets.count)
+            assets.append(asset)
+        }
+        if let did = ext.dualTipAssetID, let asset = try? BrushResourceStore.shared.asset(id: did) {
+            dualSlice = Float(assets.count)
+            assets.append(asset)
+        }
+        tips = cache.texture(assets: assets, device: device, queue: queue)
+        uniforms = BrushGPUUniforms(stroke: stroke, inputCount: 0, capacity: capacity, width: width, height: height, grainSlice: grainSlice, dualSlice: dualSlice)
         let dynamics = settings.resolvedDynamics
         let data = BrushParameter.allCases.flatMap { parameter in
             BrushDynamicInput.allCases.map { BrushGPUCurve(dynamics[parameter][$0]) }
         }
         curves = device.makeBuffer(bytes: data, length: data.count * MemoryLayout<BrushGPUCurve>.stride)!
-        maximumReach = stroke.definition.maximumReach(settings)
+        maximumReach = stroke.definition.maximumReach(settings) + settings.size * ext.scatterRadius
     }
 }

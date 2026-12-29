@@ -27,12 +27,18 @@ struct BrushGPUUniforms {
     var medium: SIMD4<Float>
     var pickupTiles: SIMD4<Int32>
     var clip: SIMD4<Float> = .zero
+    var scatter: SIMD4<Float> = .zero
+    var secondaryColor: SIMD4<Float> = .zero
+    var grainParams: SIMD4<Float> = .zero
+    var dualParams: SIMD4<Float> = .zero
+    var effectParams: SIMD4<Float> = .zero
 
-    init(stroke: StrokeCommand, inputCount: Int, capacity: Int, width: Int, height: Int) {
+    init(stroke: StrokeCommand, inputCount: Int, capacity: Int, width: Int, height: Int, grainSlice: Float = -1, dualSlice: Float = -1) {
         let b = stroke.brush.validated
         let d = stroke.definition
+        let ext = b.extendedSettings
         settings = SIMD4(Float(b.size), Float(b.opacity), Float(b.flow), Float(b.spacing))
-        dynamics = SIMD4(Float(d.tip.tiltElongation), 0, 0, 0)
+        dynamics = SIMD4(Float(d.tip.tiltElongation), Float(b.hueJitterValue), Float(b.saturationJitterValue), Float(b.brightnessJitterValue))
         surface = SIMD4(Float(d.tip.hardness), Float(d.tip.grain), Float(d.tip.timeRate), Float(d.tip.pooling))
         jitter = SIMD4(Float(b.sizeJitter), Float(b.opacityJitter), Float(b.positionJitter), 0)
         color = SIMD4(Float(b.red), Float(b.green), Float(b.blue), 1)
@@ -47,8 +53,16 @@ struct BrushGPUUniforms {
         let tip = b.stampSettings
         stamp = SIMD4(Float(tip.aspect), Float(tip.angle * .pi / 180), Float(tip.rotation.rawValue), 0)
         images = SIMD4(UInt32(stroke.tipAssets?.count ?? 0), tip.sequence.rawValue, 0, 0)
-        ink = SIMD4(Float(d.deposition.rawValue), 0, 0, 0)
+        let hasColorTip = stroke.tipAssets?.contains(where: \.isColor) == true
+        ink = SIMD4(Float(d.deposition.rawValue), Float(b.blendModeValue.shaderIndex), hasColorTip ? 1 : 0, 0)
         modes = SIMD4(stroke.tool == .eraser ? 1 : 0, stroke.target == .mask ? 1 : 0,
                       (d.binary ? 1 : 0) | (stroke.alphaLocked ? 2 : 0), UInt32(capacity))
+        let flags: UInt32 = (ext.flipXRandom ? 1 : 0) | (ext.flipYRandom ? 2 : 0) |
+                            (ext.colorJitterPerStroke ? 4 : 0) | (ext.grainFollowTip ? 8 : 0)
+        scatter = SIMD4(Float(ext.angleJitter), Float(ext.scatterCount), Float(ext.scatterRadius), Float(flags))
+        secondaryColor = SIMD4(Float(ext.secondaryRed), Float(ext.secondaryGreen), Float(ext.secondaryBlue), Float(ext.secondaryColorMix))
+        grainParams = SIMD4(Float(ext.grainScale), Float(ext.grainRotation * .pi / 180), Float(ext.grainContrast), Float(ext.grainBrightness))
+        dualParams = SIMD4(Float(ext.dualScale), Float(ext.dualBlendMode), Float(ext.grainBlendMode), Float(ext.antiAliasing.rawValue))
+        effectParams = SIMD4(Float(ext.waterEdgeStrength), Float(ext.borderWidth), grainSlice, dualSlice)
     }
 }

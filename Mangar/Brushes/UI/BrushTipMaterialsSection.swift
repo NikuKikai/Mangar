@@ -65,7 +65,14 @@ struct BrushTipMaterialsSection: View {
         brush.stampSettings.assetIDs.swapAt(index, index - 1)
     }
     @ViewBuilder private func tipPreview(_ asset: BrushTipAsset) -> some View {
-        if let provider = CGDataProvider(data: asset.coverage as CFData),
+        if let rgba = asset.colorRGBA,
+           let provider = CGDataProvider(data: rgba as CFData),
+           let image = CGImage(width: asset.width, height: asset.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: asset.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {
+            Image(decorative: image, scale: 1).resizable().scaledToFit().padding(2)
+        } else if let provider = CGDataProvider(data: asset.coverage as CFData),
            let image = CGImage(width: asset.width, height: asset.height, bitsPerComponent: 8, bitsPerPixel: 8,
                 bytesPerRow: asset.width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
                 provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) {

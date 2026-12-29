@@ -86,29 +86,41 @@ final class BrushResourceStore {
                 withUnsafeBytes(of: &value) { bytes.append(contentsOf: $0) }
             }
             bytes.append(asset.coverage)
+            if let colorRGBA = asset.colorRGBA {
+                bytes.append(colorRGBA)
+            }
             try bytes.write(to: url, options: .atomic)
         }
         if assetCache.count >= 32 { assetCache.removeAll() }
         assetCache[asset.id] = asset
     }
-    func assets(for configuration: BrushConfiguration) throws -> [BrushTipAsset] {
-        try configuration.stampSettings.assetIDs.map { id in
-            guard id.count == 64, id.allSatisfy({ $0.isHexDigit }) else { throw BrushResourceError.missingTip }
-            if let cached = assetCache[id] { return cached }
-            if let bundled = try BundledBrushTips.load(id) {
-                if assetCache.count >= 32 { assetCache.removeAll() }
-                assetCache[id] = bundled; return bundled
-            }
-            let bytes = try Data(contentsOf: root.appendingPathComponent("tips/\(id).tip"))
-            guard bytes.count >= 8 else { throw BrushResourceError.missingTip }
-            func dimension(_ start: Int) -> Int {
-                (0..<4).reduce(0) { $0 | (Int(bytes[start + $1]) << ($1 * 8)) }
-            }
-            let asset = try BrushTipAsset(width: dimension(0), height: dimension(4), coverage: Data(bytes.dropFirst(8)))
-            guard asset.id == id, asset.isValid else { throw BrushResourceError.missingTip }
+    func asset(id: String) throws -> BrushTipAsset {
+        guard id.count == 64, id.allSatisfy({ $0.isHexDigit }) else { throw BrushResourceError.missingTip }
+        if let cached = assetCache[id] { return cached }
+        if let bundled = try BundledBrushTips.load(id) {
             if assetCache.count >= 32 { assetCache.removeAll() }
-            assetCache[id] = asset; return asset
+            assetCache[id] = bundled; return bundled
         }
+        let bytes = try Data(contentsOf: root.appendingPathComponent("tips/\(id).tip"))
+        guard bytes.count >= 8 else { throw BrushResourceError.missingTip }
+        func dimension(_ start: Int) -> Int {
+            (0..<4).reduce(0) { $0 | (Int(bytes[start + $1]) << ($1 * 8)) }
+        }
+        let w = dimension(0), h = dimension(4)
+        let payload = Data(bytes.dropFirst(8))
+        let covLen = w * h
+        let asset: BrushTipAsset
+        if payload.count == covLen * 5 {
+            asset = try BrushTipAsset(width: w, height: h, coverage: payload.prefix(covLen), colorRGBA: Data(payload.dropFirst(covLen)))
+        } else {
+            asset = try BrushTipAsset(width: w, height: h, coverage: payload)
+        }
+        guard asset.id == id, asset.isValid else { throw BrushResourceError.missingTip }
+        if assetCache.count >= 32 { assetCache.removeAll() }
+        assetCache[id] = asset; return asset
+    }
+    func assets(for configuration: BrushConfiguration) throws -> [BrushTipAsset] {
+        try configuration.stampSettings.assetIDs.map { try asset(id: $0) }
     }
     private func writeRecipe(_ recipe: BrushRecipe) throws {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("revisions"), withIntermediateDirectories: true)

@@ -1,8 +1,15 @@
 import Foundation
 
 enum BrushMedium: UInt32, Codable, CaseIterable {
-    case dry, oil, watercolor
-    var name: String { switch self { case .dry: L10n.text("普通"); case .oil: L10n.text("油彩"); case .watercolor: L10n.text("水彩") } }
+    case dry, oil, watercolor, smudge
+    var name: String {
+        switch self {
+        case .dry: L10n.text("普通")
+        case .oil: L10n.text("油彩")
+        case .watercolor: L10n.text("水彩")
+        case .smudge: L10n.text("brush.medium.smudge")
+        }
+    }
 }
 struct BrushWetSettings: Codable, Equatable {
     var medium: BrushMedium = .dry

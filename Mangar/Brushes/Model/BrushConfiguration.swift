@@ -38,6 +38,74 @@ enum BrushAccumulation: UInt32, Codable, CaseIterable {
     }
 }
 
+enum BrushAntiAliasing: UInt32, Codable, CaseIterable {
+    case none, weak, medium, strong
+    var name: String {
+        switch self {
+        case .none: L10n.text("brush.aa.none")
+        case .weak: L10n.text("brush.aa.weak")
+        case .medium: L10n.text("brush.aa.medium")
+        case .strong: L10n.text("brush.aa.strong")
+        }
+    }
+}
+
+struct BrushExtendedSettings: Codable, Equatable {
+    var angleJitter: Double = 0
+    var flipXRandom: Bool = false
+    var flipYRandom: Bool = false
+    var scatterCount: Int = 1
+    var scatterRadius: Double = 0
+    var taperStart: Double = 0
+    var taperEnd: Double = 0
+    var taperMinSize: Double = 0.05
+    var colorJitterPerStroke: Bool = false
+    var secondaryColorMix: Double = 0
+    var secondaryRed: Double = 1
+    var secondaryGreen: Double = 1
+    var secondaryBlue: Double = 1
+    var antiAliasing: BrushAntiAliasing = .medium
+    var grainAssetID: String? = nil
+    var grainScale: Double = 1
+    var grainRotation: Double = 0
+    var grainContrast: Double = 1
+    var grainBrightness: Double = 0
+    var grainBlendMode: UInt32 = 0
+    var grainFollowTip: Bool = false
+    var dualTipAssetID: String? = nil
+    var dualScale: Double = 1
+    var dualBlendMode: UInt32 = 0
+    var waterEdgeStrength: Double = 0
+    var borderWidth: Double = 0
+
+    var validated: Self {
+        var r = self
+        func clamp(_ v: Double, _ lo: Double, _ hi: Double, _ fb: Double) -> Double {
+            v.isFinite ? min(hi, max(lo, v)) : fb
+        }
+        r.angleJitter = clamp(angleJitter, 0, 1, 0)
+        r.scatterCount = min(8, max(1, scatterCount))
+        r.scatterRadius = clamp(scatterRadius, 0, 2, 0)
+        r.taperStart = clamp(taperStart, 0, 1, 0)
+        r.taperEnd = clamp(taperEnd, 0, 1, 0)
+        r.taperMinSize = clamp(taperMinSize, 0, 1, 0.05)
+        r.secondaryColorMix = clamp(secondaryColorMix, 0, 1, 0)
+        r.secondaryRed = clamp(secondaryRed, 0, 1, 1)
+        r.secondaryGreen = clamp(secondaryGreen, 0, 1, 1)
+        r.secondaryBlue = clamp(secondaryBlue, 0, 1, 1)
+        r.grainScale = clamp(grainScale, 0.1, 4, 1)
+        r.grainRotation = clamp(grainRotation, -180, 180, 0)
+        r.grainContrast = clamp(grainContrast, 0, 2, 1)
+        r.grainBrightness = clamp(grainBrightness, -1, 1, 0)
+        r.grainBlendMode = min(2, grainBlendMode)
+        r.dualScale = clamp(dualScale, 0.2, 3, 1)
+        r.dualBlendMode = min(2, dualBlendMode)
+        r.waterEdgeStrength = clamp(waterEdgeStrength, 0, 1, 0)
+        r.borderWidth = clamp(borderWidth, 0, 1, 0)
+        return r
+    }
+}
+
 struct BrushConfiguration: Codable, Equatable {
     var preset: BrushPresetID = .gPen
     var size: Double = 12
@@ -59,9 +127,39 @@ struct BrushConfiguration: Codable, Equatable {
     var stamp: BrushStampSettings? = nil
     var wet: BrushWetSettings? = nil
     var stabilization: Double? = nil
+    var postSmoothing: Double? = nil
+    var blendMode: LayerBlendMode? = nil
+    var hueJitter: Double? = nil
+    var saturationJitter: Double? = nil
+    var brightnessJitter: Double? = nil
+    var extended: BrushExtendedSettings? = nil
+    var extendedSettings: BrushExtendedSettings {
+        get { (extended ?? BrushExtendedSettings()).validated }
+        set { extended = newValue.validated }
+    }
     var stabilizationValue: Double {
         get { min(max(stabilization ?? 0, 0), 1) }
         set { stabilization = min(max(newValue, 0), 1) }
+    }
+    var postSmoothingValue: Double {
+        get { min(max(postSmoothing ?? 0, 0), 1) }
+        set { postSmoothing = min(max(newValue, 0), 1) }
+    }
+    var blendModeValue: LayerBlendMode {
+        get { blendMode ?? .normal }
+        set { blendMode = newValue }
+    }
+    var hueJitterValue: Double {
+        get { min(max(hueJitter ?? 0, 0), 1) }
+        set { hueJitter = min(max(newValue, 0), 1) }
+    }
+    var saturationJitterValue: Double {
+        get { min(max(saturationJitter ?? 0, 0), 1) }
+        set { saturationJitter = min(max(newValue, 0), 1) }
+    }
+    var brightnessJitterValue: Double {
+        get { min(max(brightnessJitter ?? 0, 0), 1) }
+        set { brightnessJitter = min(max(newValue, 0), 1) }
     }
     var wetSettings: BrushWetSettings {
         get { (wet ?? MangaBrushes.wet(preset)).validated }

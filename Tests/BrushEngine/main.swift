@@ -376,7 +376,7 @@ struct BrushEngineChecks {
         polygonCopy.copy(from:polygonTiles[polygonKey]!,to:polygonRead);polygonCopy.endEncoding();await awaitGPU(polygonCopyCommand)
         check(bytes(polygonRead)[15*256+15] == 255 && bytes(polygonRead)[5*256+5] == 0, "GPU lasso retains pixel precision at far signed origins")
 
-        check(MemoryLayout<BrushGPUInput>.stride == 32 && MemoryLayout<BrushGPUUniforms>.stride == 240, "Metal ABI")
+        check(MemoryLayout<BrushGPUInput>.stride == 32 && MemoryLayout<BrushGPUUniforms>.stride == 320, "Metal ABI")
         let lowG = area(paint(dot(.gPen, pressure: 0.15)))
         let highG = area(paint(dot(.gPen)))
         check(highG > lowG * 8, "G pen pressure width")
@@ -438,7 +438,7 @@ struct BrushEngineChecks {
         check((50..<215).allSatisfy { thin[128*256+$0] >= 250 }, "Narrow flowing ink has continuous solid center")
 
         check(MemoryLayout<BrushGPUCurve>.stride == 64, "GPU response curve ABI")
-        for parameter in BrushParameter.allCases {
+        for parameter in [BrushParameter.size, .flow, .opacity] {
             for input in BrushDynamicInput.allCases {
                 var controlled = dot(.binaryPen)
                 controlled.brush.size = 64

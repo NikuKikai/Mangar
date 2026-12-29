@@ -7,16 +7,25 @@ struct BrushTipAsset: Codable, Equatable {
     let width: Int
     let height: Int
     let coverage: Data
-    init(width: Int, height: Int, coverage: Data) throws {
+    let colorRGBA: Data?
+    var isColor: Bool { colorRGBA != nil }
+    init(width: Int, height: Int, coverage: Data, colorRGBA: Data? = nil) throws {
         guard (1...1024).contains(width), (1...1024).contains(height),
               coverage.count == width * height, coverage.contains(where: { $0 != 0 }) else {
             throw BrushResourceError.invalidTip
         }
-        self.width = width; self.height = height; self.coverage = coverage
+        if let colorRGBA, colorRGBA.count != width * height * 4 {
+            throw BrushResourceError.invalidTip
+        }
+        self.width = width; self.height = height; self.coverage = coverage; self.colorRGBA = colorRGBA
         var bytes = Data("\(width)x\(height):".utf8); bytes.append(coverage)
+        if let colorRGBA {
+            bytes.append(Data(":rgba:".utf8))
+            bytes.append(colorRGBA)
+        }
         id = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
-    var isValid: Bool { (try? Self(width: width, height: height, coverage: coverage).id) == id }
+    var isValid: Bool { (try? Self(width: width, height: height, coverage: coverage, colorRGBA: colorRGBA).id) == id }
 }
 enum BrushResourceError: LocalizedError {
     case invalidTip, missingTip, invalidResource

@@ -46,6 +46,7 @@ final class MetalBrushEngine {
     private let rebase: MTLComputePipelineState
     private let bin: MTLComputePipelineState
     private let raster: MTLComputePipelineState
+    private let effect: MTLComputePipelineState
     private let fullSelection: MTLTexture
     private let emptySelection: MTLTexture
     // Shared scratch is safe because all brush and document commands use one ordered queue.
@@ -74,6 +75,7 @@ final class MetalBrushEngine {
         rebase = try pipeline("brushRebase")
         bin = try pipeline("brushBin")
         raster = try pipeline("brushRaster")
+        effect = try pipeline("brushEffect")
         dabBuffer = device.makeBuffer(length: Self.dabCapacity * 64, options: .storageModePrivate)!
         dabCountBuffer = device.makeBuffer(length: 4, options: .storageModePrivate)!
         indexBuffer = device.makeBuffer(length: 256 * Self.dabCapacity * 4, options: .storageModePrivate)!
@@ -198,8 +200,8 @@ final class MetalBrushEngine {
                             output: Self.texture(device, format: source.pixelFormat, fill: 0),
                             coverage: Self.texture(device, format: .r16Float, fill: 0),
                             spareCoverage: Self.texture(device, format: .r16Float, fill: 0),
-                            paintColor: uniforms.medium.x == 0 ? nil : Self.texture(device, format: .rgba16Float, fill: 0),
-                            sparePaintColor: uniforms.medium.x == 0 ? nil : Self.texture(device, format: .rgba16Float, fill: 0),
+                            paintColor: (uniforms.medium.x == 0 && uniforms.dynamics.y <= 0 && uniforms.dynamics.z <= 0 && uniforms.dynamics.w <= 0 && uniforms.ink.z <= 0.5 && uniforms.secondaryColor.w <= 0) ? nil : Self.texture(device, format: .rgba16Float, fill: 0),
+                            sparePaintColor: (uniforms.medium.x == 0 && uniforms.dynamics.y <= 0 && uniforms.dynamics.z <= 0 && uniforms.dynamics.w <= 0 && uniforms.ink.z <= 0.5 && uniforms.secondaryColor.w <= 0) ? nil : Self.texture(device, format: .rgba16Float, fill: 0),
                             bounds: gpuBounds)
                     }
                     uniforms.tile.x = Float(Double(tx * tileSize)-origin.x); uniforms.tile.y = Float(Double(ty * tileSize)-origin.y)
@@ -232,6 +234,15 @@ final class MetalBrushEngine {
                     encoder.setBuffer(tile.bounds, offset: 0, index: 4)
                     encoder.dispatchThreads(MTLSize(width: 256, height: 256, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
                     encoder.endEncoding()
+                    if (uniforms.effectParams.x > 0 || uniforms.effectParams.y > 0) && uniforms.modes.x == 0 && uniforms.modes.y == 0 {
+                        let fx = command.makeComputeCommandEncoder()!
+                        fx.setComputePipelineState(effect)
+                        fx.setTexture(tile.spareCoverage, index: 0)
+                        fx.setTexture(tile.output, index: 1)
+                        fx.setBytes(&uniforms, length: MemoryLayout<BrushGPUUniforms>.stride, index: 0)
+                        fx.dispatchThreads(MTLSize(width: 256, height: 256, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+                        fx.endEncoding()
+                    }
                     swap(&tile.coverage, &tile.spareCoverage)
                     swap(&tile.paintColor, &tile.sparePaintColor)
                     context.working[key] = tile

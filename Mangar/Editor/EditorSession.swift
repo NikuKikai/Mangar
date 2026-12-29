@@ -450,6 +450,27 @@ final class EditorSession: ObservableObject {
         activeSymmetryGuide = nil
         lastRawStrokePoint = nil
         strokeStabilizer.reset()
+        let postAmount = stroke.brush.postSmoothingValue
+        let ext = stroke.brush.extendedSettings
+        let needsPost = (postAmount > 0.001 && stroke.samples.count >= 3) ||
+                        ((ext.taperStart > 0.001 || ext.taperEnd > 0.001) && stroke.samples.count >= 2)
+        if needsPost {
+            if postAmount > 0.001, stroke.samples.count >= 3 {
+                stroke.samples = StrokeStabilizer.postSmooth(stroke.samples, amount: postAmount)
+                if var m = mirror, m.samples.count >= 3 {
+                    m.samples = StrokeStabilizer.postSmooth(m.samples, amount: postAmount)
+                    mirror = m
+                }
+            }
+            if ext.taperStart > 0.001 || ext.taperEnd > 0.001 {
+                stroke.samples = StrokeStabilizer.applyTaper(stroke.samples, start: ext.taperStart, end: ext.taperEnd, minSize: ext.taperMinSize)
+                if var m = mirror {
+                    m.samples = StrokeStabilizer.applyTaper(m.samples, start: ext.taperStart, end: ext.taperEnd, minSize: ext.taperMinSize)
+                    mirror = m
+                }
+            }
+            renderer.clearPreview()
+        }
         if let mirror {
             if let transaction = renderer.commitSymmetryStrokes(primary: stroke, mirror: mirror) {
                 let before = transaction.patches.compactMap(\.before)

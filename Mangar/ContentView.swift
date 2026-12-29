@@ -1915,7 +1915,7 @@ private struct FloatingPanelOverlay: UIViewRepresentable {
         if showsBrush {
             let panel = AnyView(BrushParametersPanel(brush: $brush, brushName: session.brushName, importTips: { session.importBrushTips($0, channel: $1) },
                 reportError: { session.message = $0 }, editDynamics: editDynamics, close: closeBrush,
-                maximumContentHeight: view.bounds.height > 0 ? min(540, max(240, view.bounds.height - 80)) : 540).immediateUI())
+                maximumContentHeight: view.bounds.height > 0 ? min(640, max(280, view.bounds.height - 80)) : 640).immediateUI())
             if let host = view.brushHost {
                 host.rootView = panel
             } else {

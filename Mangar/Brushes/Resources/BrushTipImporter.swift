@@ -3,8 +3,14 @@ import CoreGraphics
 import ImageIO
 
 enum BrushTipChannel: String, CaseIterable {
-    case alpha, darkness
-    var name: String { self == .alpha ? L10n.text("透明度") : L10n.text("灰度（黑）") }
+    case alpha, darkness, color
+    var name: String {
+        switch self {
+        case .alpha: L10n.text("透明度")
+        case .darkness: L10n.text("灰度（黑）")
+        case .color: L10n.text("brush.tip.channel.color")
+        }
+    }
 }
 enum BrushTipImporter {
     static func load(_ url: URL, channel: BrushTipChannel) throws -> BrushTipAsset {
@@ -27,8 +33,8 @@ enum BrushTipImporter {
         for i in 0..<(w * h) {
             let a = Int(rgba[i*4+3])
             let luminance = (Int(rgba[i*4])*54 + Int(rgba[i*4+1])*183 + Int(rgba[i*4+2])*19 + 128) / 256
-            coverage[i] = UInt8(channel == .alpha ? a : max(0, a - luminance))
+            coverage[i] = UInt8(channel == .darkness ? max(0, a - luminance) : a)
         }
-        return try BrushTipAsset(width: w, height: h, coverage: coverage)
+        return try BrushTipAsset(width: w, height: h, coverage: coverage, colorRGBA: channel == .color ? Data(rgba) : nil)
     }
 }
